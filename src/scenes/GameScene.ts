@@ -1,8 +1,10 @@
 import Phaser from 'phaser';
-import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER } from '../config';
+import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y } from '../config';
 import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
 import { Scenery } from '../road/Scenery';
+import { RoadObjects } from '../road/RoadObjects';
+import { PIECE_KINDS } from '../road/pieces';
 import { PlayerCar } from '../entities/PlayerCar';
 import { Effects } from '../systems/Effects';
 import type { HudData } from './HudScene';
@@ -13,6 +15,8 @@ export class GameScene extends Phaser.Scene {
   private inputs!: InputManager;
   private road!: Road;
   private scenery!: Scenery;
+  private objects!: RoadObjects;
+  private debugKeys: Phaser.Input.Keyboard.Key[] = [];
   private player!: PlayerCar;
   private fx!: Effects;
 
@@ -44,6 +48,7 @@ export class GameScene extends Phaser.Scene {
     const seed = Math.random() * 1000;
     this.road = new Road(this, seed);
     this.scenery = new Scenery(this, this.road, seed.toString());
+    this.objects = new RoadObjects(this, this.road);
     this.player = new PlayerCar(this, GAME_WIDTH / 2);
     this.fx = new Effects(this);
 
@@ -58,6 +63,10 @@ export class GameScene extends Phaser.Scene {
       })
       .setDepth(DEPTH.overlay)
       .setVisible(false);
+
+    // Debug: number keys 1-6 queue a specific road piece (only while the overlay is on).
+    const K = Phaser.Input.Keyboard.KeyCodes;
+    this.debugKeys = [K.ONE, K.TWO, K.THREE, K.FOUR, K.FIVE, K.SIX].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scene.stop('Hud'));
@@ -77,6 +86,11 @@ export class GameScene extends Phaser.Scene {
       this.debugText.setVisible(this.debugOn);
     }
     if (input.pausePressed) this.setPaused(!this.paused);
+    if (this.debugOn) {
+      this.debugKeys.forEach((key, i) => {
+        if (Phaser.Input.Keyboard.JustDown(key)) this.road.forceNext(PIECE_KINDS[i]);
+      });
+    }
 
     if (this.paused) {
       this.pauseHint.setText(`${this.inputs.label('pause')}  RESUME`);
@@ -90,10 +104,13 @@ export class GameScene extends Phaser.Scene {
     this.distance += dy;
     this.fx.scroll(dy);
 
+    this.road.update(this.distance);
     this.road.draw(this.distance);
     this.scenery.update(this.distance);
+    this.objects.update(this.distance);
 
     this.checkRoadEdge();
+    this.checkHazards();
 
     if (this.player.status === 'driving') {
       // Score: distance covered, with a bonus for driving fast.
@@ -112,9 +129,24 @@ export class GameScene extends Phaser.Scene {
   private checkRoadEdge(): void {
     const p = this.player;
     if (p.status !== 'driving' || p.invulnerable) return;
-    const world = Road.worldAt(p.y, this.distance);
-    if (!this.road.isOnRoad(p.x, world, p.halfWidth)) {
+    // Check the car's centre and its nose, so driving into a fork's median
+    // or a bridge rail crashes as soon as the bonnet touches it.
+    const centre = Road.worldAt(p.y, this.distance);
+    const nose = centre + 18;
+    if (!this.road.isOnRoad(p.x, centre, p.halfWidth) || !this.road.isOnRoad(p.x, nose, p.halfWidth - 3)) {
       this.crashPlayer();
+    }
+  }
+
+  private checkHazards(): void {
+    const p = this.player;
+    if (p.status !== 'driving') return;
+    const hit = this.objects.collide(p.x, Road.worldAt(p.y, this.distance), 11, 22);
+    if (hit === 'barrier' && !p.invulnerable) {
+      this.crashPlayer();
+    } else if (hit === 'oil' && !p.invulnerable) {
+      p.skid();
+      this.inputs.rumble(300, 0.3, 0.8);
     }
   }
 
@@ -126,8 +158,9 @@ export class GameScene extends Phaser.Scene {
     this.crashes++;
 
     this.time.delayedCall(PLAYER.respawnDelay, () => {
-      const r = this.road.sample(Road.worldAt(p.y, this.distance));
-      p.respawn(r.center);
+      const w = Road.worldAt(PLAYER_ANCHOR_Y, this.distance);
+      this.objects.clearNear(w, 100, 700);
+      p.respawn(this.road.safeX(p.x, w));
     });
   }
 
@@ -163,17 +196,20 @@ export class GameScene extends Phaser.Scene {
     const s = this.inputs.state;
     const p = this.player;
     const pad = this.inputs.pad;
-    const r = this.road.sample(Road.worldAt(p.y, this.distance));
+    const w = Road.worldAt(p.y, this.distance);
+    const r = this.road.sample(w);
     this.debugText.setText(
       [
         `fps     ${this.game.loop.actualFps.toFixed(0)}`,
         `dist    ${this.distance.toFixed(0)}`,
         `speed   ${p.speed.toFixed(0)}  vx ${p.lateralVelocity.toFixed(0)}`,
         `status  ${p.status}${p.invulnerable ? ' (inv)' : ''}`,
-        `road    c ${r.center.toFixed(0)}  hw ${r.halfWidth.toFixed(0)}`,
+        `piece   ${this.road.describe(w)}`,
+        `road    ${r.outerLeft.toFixed(0)}..${r.outerRight.toFixed(0)}  diff ${Road.difficultyAt(w).toFixed(2)}`,
         `input   ${this.inputs.lastDevice}`,
         `steer   ${s.steer.toFixed(2)}  gas ${s.throttle.toFixed(2)}  brk ${s.brake.toFixed(2)}`,
         `pad     ${pad ? pad.id.slice(0, 30) : 'none'}`,
+        `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
       ].join('\n'),
     );
   }

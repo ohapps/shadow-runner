@@ -78,6 +78,7 @@ export class TitleScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     const s = this.inputs.update();
     this.distance += 180 * (delta / 1000);
+    this.road.update(this.distance);
     this.road.draw(this.distance);
 
     const pad = this.inputs.pad;

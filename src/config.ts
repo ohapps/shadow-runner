@@ -20,6 +20,7 @@ export const PLAYER = {
   verticalTravel: 90,
   respawnDelay: 1400, // ms
   invulnTime: 2200, // ms
+  skidTime: 750, // ms spent spinning after hitting oil
 } as const;
 
 export const ROAD = {
@@ -41,6 +42,13 @@ export const COLORS = {
   curbA: 0xd9d9d9,
   curbB: 0xb3262e,
   laneLine: 0xe8e2c8,
+  water: 0x1d4f7a,
+  waterDark: 0x1a4870,
+  waterLight: 0x4b8cc0,
+  sand: 0xb39b6b,
+  deck: 0x3a3d44,
+  rail: 0x9aa1ab,
+  railPost: 0x5d636c,
   ui: '#e6f1ff',
   uiAccent: '#3fe0ff',
   uiDim: '#7f8ea3',

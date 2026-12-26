@@ -8,10 +8,12 @@ interface Prop {
 }
 
 const KINDS = ['tree', 'tree', 'tree', 'bush', 'bush', 'rock'];
+const MEDIAN_KINDS = ['bush', 'bush', 'tree', 'rock'];
 
 /**
- * Roadside decoration (trees, bushes, rocks) spawned ahead of the camera
- * and recycled once it scrolls off the bottom. Purely visual for now.
+ * Roadside decoration (trees, bushes, rocks) spawned ahead of the camera on
+ * whatever grass is available (both verges and fork medians) and recycled
+ * once it scrolls off the bottom. Nothing is placed over water.
  */
 export class Scenery {
   private scene: Phaser.Scene;
@@ -51,27 +53,41 @@ export class Scenery {
 
   private spawnRow(world: number): void {
     const r = this.road.sample(world);
-    const side = this.rng.frac() < 0.5 ? -1 : 1;
+    if (r.water || r.shore) return;
+
     const gap = ROAD.shoulder + 18;
-    let x: number;
-    if (side < 0) {
-      const max = r.left - gap;
-      if (max < 12) return;
-      x = this.rng.realInRange(8, max);
-    } else {
-      const min = r.right + gap;
-      if (min > GAME_WIDTH - 12) return;
-      x = this.rng.realInRange(min, GAME_WIDTH - 8);
+    // Candidate grass intervals: [min, max, isMedian]
+    const intervals: Array<[number, number, boolean]> = [];
+    if (r.outerLeft - gap > 12) intervals.push([8, r.outerLeft - gap, false]);
+    if (r.outerRight + gap < GAME_WIDTH - 12) intervals.push([r.outerRight + gap, GAME_WIDTH - 8, false]);
+    if (r.count === 2) {
+      const lo = r.spans[0].right + ROAD.shoulder + 12;
+      const hi = r.spans[1].left - ROAD.shoulder - 12;
+      if (hi - lo > 8) intervals.push([lo, hi, true]);
+    }
+    if (intervals.length === 0) return;
+
+    // Weight by interval width so narrow verges get fewer props.
+    const total = intervals.reduce((acc, [a, b]) => acc + (b - a), 0);
+    let roll = this.rng.frac() * total;
+    let chosen = intervals[0];
+    for (const iv of intervals) {
+      roll -= iv[1] - iv[0];
+      if (roll <= 0) {
+        chosen = iv;
+        break;
+      }
     }
 
-    const key = this.rng.pick(KINDS);
+    const [min, max, isMedian] = chosen;
+    const key = this.rng.pick(isMedian ? MEDIAN_KINDS : KINDS);
     const sprite = this.pool.pop() ?? this.scene.add.image(0, 0, key).setDepth(DEPTH.scenery);
     sprite
       .setTexture(key)
       .setVisible(true)
-      .setPosition(x, 0)
+      .setPosition(this.rng.realInRange(min, max), 0)
       .setAngle(this.rng.between(0, 3) * 90)
-      .setScale(this.rng.realInRange(0.8, 1.25));
+      .setScale(isMedian ? this.rng.realInRange(0.7, 0.95) : this.rng.realInRange(0.8, 1.25));
     this.props.push({ sprite, world });
   }
 }

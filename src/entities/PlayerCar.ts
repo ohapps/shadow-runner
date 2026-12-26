@@ -17,6 +17,9 @@ export class PlayerCar {
   private vx = 0;
   private yOffset = 0;
   private invulnUntil = 0;
+  private skidUntil = 0;
+  private skidDir = 0;
+  private skidSpin = 0;
   private scene: Phaser.Scene;
 
   /** Half-width used for road edge checks (slightly forgiving). */
@@ -60,8 +63,11 @@ export class PlayerCar {
     // ---- lateral ----
     // Steering is a bit weaker at very low speed so the car can't strafe while stopped.
     const steerAuthority = Phaser.Math.Clamp(0.35 + this.speed / PLAYER.cruiseSpeed, 0.35, 1);
-    const targetVx = input.steer * PLAYER.lateralSpeed * steerAuthority;
-    const rate = input.steer !== 0 ? PLAYER.lateralAccel : PLAYER.lateralFriction;
+    const skidding = this.skidding;
+    // While skidding on oil, steering barely responds and the car slides sideways.
+    const steer = skidding ? input.steer * 0.25 + this.skidDir * 0.6 : input.steer;
+    const targetVx = steer * PLAYER.lateralSpeed * steerAuthority;
+    const rate = skidding ? PLAYER.lateralAccel * 0.5 : input.steer !== 0 ? PLAYER.lateralAccel : PLAYER.lateralFriction;
     const dv = targetVx - this.vx;
     this.vx += Phaser.Math.Clamp(dv, -rate * dt, rate * dt);
 
@@ -74,11 +80,29 @@ export class PlayerCar {
     this.yOffset = Phaser.Math.Linear(this.yOffset, targetOffset, Math.min(1, dt * 2.5));
     s.y = PLAYER_ANCHOR_Y + this.yOffset;
 
-    // Body lean in the direction of travel.
-    s.rotation = (this.vx / PLAYER.lateralSpeed) * 0.18;
+    // Body lean in the direction of travel, plus a full spin while skidding.
+    if (skidding) {
+      // Exactly one full turn over the skid so it ends facing forward.
+      this.skidSpin += ((dt * Math.PI * 2) / (PLAYER.skidTime / 1000)) * this.skidDir;
+    } else {
+      this.skidSpin = 0;
+    }
+    s.rotation = (this.vx / PLAYER.lateralSpeed) * 0.18 + this.skidSpin;
 
     // Blink while invulnerable.
     s.setAlpha(this.scene.time.now < this.invulnUntil ? (Math.floor(this.scene.time.now / 90) % 2 ? 0.35 : 1) : 1);
+  }
+
+  get skidding(): boolean {
+    return this.scene.time.now < this.skidUntil;
+  }
+
+  /** Hit an oil slick: lose grip and spin for a moment. */
+  skid(): void {
+    if (this.status !== 'driving' || this.skidding) return;
+    this.skidUntil = this.scene.time.now + PLAYER.skidTime;
+    this.skidDir = Math.random() < 0.5 ? -1 : 1;
+    this.speed *= 0.85;
   }
 
   crash(): void {
@@ -94,6 +118,8 @@ export class PlayerCar {
     this.speed = PLAYER.cruiseSpeed * 0.8;
     this.vx = 0;
     this.yOffset = 0;
+    this.skidUntil = 0;
+    this.skidSpin = 0;
     this.sprite.setPosition(x, PLAYER_ANCHOR_Y).setRotation(0).setVisible(true).setAlpha(1);
     this.invulnUntil = this.scene.time.now + PLAYER.invulnTime;
   }
