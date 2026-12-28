@@ -47,6 +47,13 @@ export const PadButton = {
 
 const STICK_DEADZONE = 0.22;
 const TRIGGER_DEADZONE = 0.06;
+/**
+ * Fire trigger hysteresis. Phaser's own `pressed` flag needs the trigger at
+ * 1.0, which many pads never quite report, so read the analog value instead:
+ * on above FIRE_ON, off only once released below FIRE_OFF (no flicker).
+ */
+const FIRE_ON = 0.3;
+const FIRE_OFF = 0.15;
 
 /** Radial deadzone with rescaling so movement starts smoothly at the edge. */
 function applyDeadzone(v: number, dz: number): number {
@@ -80,6 +87,7 @@ export class InputManager {
 
   private scene: Phaser.Scene;
   private keys: Record<string, Phaser.Input.Keyboard.Key>;
+  private triggerFire = false;
   private prevPadButtons: boolean[] = [];
   private onDisconnect?: () => void;
 
@@ -189,17 +197,22 @@ export class InputManager {
       if (down(PadButton.Right)) dpadX += 1;
       padSteer = dpadX !== 0 ? dpadX : lx;
 
-      const rt = applyDeadzone(value(PadButton.RT), TRIGGER_DEADZONE);
+      // Right trigger = fire (held = continuous). Read as analog with hysteresis.
+      const rtRaw = value(PadButton.RT);
+      const wasTriggerFire = this.triggerFire;
+      if (rtRaw >= FIRE_ON) this.triggerFire = true;
+      else if (rtRaw < FIRE_OFF) this.triggerFire = false;
+
       const lt = applyDeadzone(value(PadButton.LT), TRIGGER_DEADZONE);
-      // Fallbacks for pads without analog triggers: D-pad / strong stick push.
-      const stickUp = ly < -0.5 ? Math.min(1, -ly) : 0;
-      const stickDown = ly > 0.5 ? Math.min(1, ly) : 0;
-      padThrottle = Math.max(rt, down(PadButton.Up) ? 1 : 0, stickUp);
+      // Gas: RB, D-pad up or stick pushed up. Brake: LT, D-pad down or stick down.
+      const stickUp = ly < -0.5 ? Math.min(1, (-ly - 0.5) / 0.4) : 0;
+      const stickDown = ly > 0.5 ? Math.min(1, (ly - 0.5) / 0.4) : 0;
+      padThrottle = Math.max(down(PadButton.RB) || down(PadButton.Up) ? 1 : 0, stickUp);
       padBrake = Math.max(lt, down(PadButton.Down) ? 1 : 0, stickDown);
 
-      padFire = down(PadButton.A) || down(PadButton.RB);
+      padFire = this.triggerFire || down(PadButton.A);
       padSpecial = down(PadButton.B) || down(PadButton.LB);
-      padFirePressed = pressed(PadButton.A) || pressed(PadButton.RB);
+      padFirePressed = (this.triggerFire && !wasTriggerFire) || pressed(PadButton.A);
       padSpecialPressed = pressed(PadButton.B) || pressed(PadButton.LB);
       padSwitch = pressed(PadButton.Y);
       padPause = pressed(PadButton.Start);
@@ -211,11 +224,13 @@ export class InputManager {
         padSteer !== 0 ||
         padThrottle > 0 ||
         padBrake > 0 ||
+        padFire ||
         pad.buttons.some((b) => b.pressed);
 
       this.prevPadButtons = pad.buttons.map((b) => b.pressed);
     } else {
       this.prevPadButtons = [];
+      this.triggerFire = false;
     }
 
     if (padActive) this.lastDevice = 'gamepad';
@@ -265,7 +280,7 @@ export class InputManager {
     const pad = this.lastDevice === 'gamepad';
     switch (action) {
       case 'fire':
-        return pad ? 'A' : 'SPACE';
+        return pad ? 'RT' : 'SPACE';
       case 'special':
         return pad ? 'B' : 'K';
       case 'switch':
@@ -275,7 +290,7 @@ export class InputManager {
       case 'confirm':
         return pad ? 'A / START' : 'ENTER';
       case 'throttle':
-        return pad ? 'RT' : 'UP';
+        return pad ? 'RB' : 'UP';
       case 'brake':
         return pad ? 'LT' : 'DOWN';
       case 'steer':
