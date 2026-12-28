@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { audio } from '../audio/Audio';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH } from '../config';
 import { Road } from '../road/Road';
 import type { Vehicle } from '../entities/Vehicle';
@@ -51,6 +52,7 @@ export class Projectiles {
   fireBullet(x: number, w: number, speed: number, owner: Vehicle | null): void {
     const sprite = (this.bulletPool.pop() ?? this.scene.add.image(0, 0, 'enemy-bullet').setDepth(DEPTH.fx - 3)).setVisible(true);
     this.bullets.push({ x, w, speed, owner, sprite });
+    audio.sfx('enemyShot', x);
   }
 
   /** Drop a bomb from screen (fromX, fromY) onto ground point (x, w). */
@@ -58,6 +60,7 @@ export class Projectiles {
     const ring = this.scene.add.image(x, 0, 'bomb-target').setDepth(DEPTH.ground + 2).setScale(0.3).setAlpha(0.9);
     const sprite = this.scene.add.image(fromX, fromY, 'bomb').setDepth(DEPTH.fx - 2);
     this.bombs.push({ x, w, fromX, fromY, t: 0, ring, sprite });
+    audio.sfx('bombDrop', fromX);
   }
 
   update(dt: number, distance: number, now: number, hooks: ProjectileHooks): void {

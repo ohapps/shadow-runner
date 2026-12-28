@@ -10,6 +10,8 @@ import { Effects } from '../systems/Effects';
 import { Traffic, type SpawnKind } from '../systems/Traffic';
 import { SPECIALS, Weapons } from '../systems/Weapons';
 import { DayNight } from '../systems/DayNight';
+import { audio } from '../audio/Audio';
+import { Menu } from '../ui/Menu';
 import { ZONE_LENGTH, ZONES, zoneAt, zoneIndexAt } from '../road/zones';
 import type { HudData } from './HudScene';
 
@@ -48,6 +50,9 @@ export class GameScene extends Phaser.Scene {
 
   private pauseLayer!: Phaser.GameObjects.Container;
   private pauseHint!: Phaser.GameObjects.Text;
+  private pauseMenu!: Menu;
+  /** Frames to ignore menu input for (after opening the menu or returning to it). */
+  private menuWait = 0;
   private debugText!: Phaser.GameObjects.Text;
   private debugOn = false;
   private hud: HudData = {
@@ -71,6 +76,8 @@ export class GameScene extends Phaser.Scene {
     this.crashes = 0;
     this.takedowns = 0;
     this.paused = false;
+    // The scene clock's paused flag survives a restart; make sure it's running.
+    this.time.paused = false;
     this.freeRun = RULES.freeRunTime;
     this.lives = RULES.startLives;
     this.nextExtraLife = RULES.extraLifeEvery;
@@ -93,7 +100,8 @@ export class GameScene extends Phaser.Scene {
       destroyed: (info) => this.onDestroyed(info),
       bump: (k) => {
         this.inputs.rumble(120 + 160 * k, 0.25 + 0.5 * k, 0.4 + 0.4 * k);
-        if (k > 0.5) this.cameras.main.shake(120, 0.004 * k);
+        audio.sfx('bump', this.player.x, 0.5 + k);
+        if (k > 0.5) this.fx.shake(120, 0.004 * k);
       },
       supply: () => {
         const kind = this.weapons.resupply();
@@ -101,8 +109,12 @@ export class GameScene extends Phaser.Scene {
         this.game.events.emit('hud-message', `${label} LOADED`, COLORS.uiAccent);
         this.fx.popup(this.player.x, this.player.y - 40, `+${label}`, COLORS.uiAccent);
         this.inputs.rumble(200, 0.2, 0.6);
+        audio.sfx('pickup');
       },
-      truckIncoming: () => this.game.events.emit('hud-message', 'SUPPLY TRUCK AHEAD', '#3fff8a'),
+      truckIncoming: () => {
+        this.game.events.emit('hud-message', 'SUPPLY TRUCK AHEAD', '#3fff8a');
+        audio.sfx('alert');
+      },
     });
     this.weapons = new Weapons(this, this.objects, this.traffic, this.fx);
     this.objects.onMine = (x, w) => {
@@ -145,7 +157,15 @@ export class GameScene extends Phaser.Scene {
     this.toolKeys = [K.T, K.Y, K.U, K.N, K.R].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
-    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scene.stop('Hud'));
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
+      this.scene.stop('Hud');
+      audio.setEngine(false);
+      audio.muffle(0);
+    });
+    // Back from Settings/Controls (opened from the pause menu).
+    this.events.on(Phaser.Scenes.Events.RESUME, () => (this.menuWait = 8));
+    audio.music('drive');
+    audio.muffle(0);
 
     // Pause automatically if the tab loses focus.
     this.game.events.on(Phaser.Core.Events.BLUR, this.onBlur, this);
@@ -177,7 +197,14 @@ export class GameScene extends Phaser.Scene {
     }
 
     if (this.paused) {
-      this.pauseHint.setText(`${this.inputs.label('pause')}  RESUME`);
+      this.pauseHint.setText(
+        `↑ ↓  CHOOSE     ${this.inputs.label('confirm')}  SELECT     ${this.inputs.label('back')}  RESUME`,
+      );
+      if (this.menuWait > 0) this.menuWait--;
+      else {
+        if (input.backPressed) this.setPaused(false);
+        else this.pauseMenu.update(input);
+      }
       this.updateDebug();
       return;
     }
@@ -200,6 +227,11 @@ export class GameScene extends Phaser.Scene {
     this.checkHazards();
     this.updateBoat();
     if (this.player.status === 'driving') this.dayNight.advance(dt);
+    audio.setEngine(
+      this.player.status === 'driving' && !this.gameOver,
+      this.player.speed / PLAYER.maxSpeed,
+      this.player.boat,
+    );
     this.updateLights();
 
     if (this.player.status === 'driving') {
@@ -212,6 +244,7 @@ export class GameScene extends Phaser.Scene {
         if (this.freeRun <= 0) {
           this.freeRun = 0;
           this.game.events.emit('hud-message', `FREE RUN OVER - ${this.lives} CARS LEFT`, '#ffd23f');
+          audio.sfx('alert');
         }
       }
     }
@@ -261,6 +294,11 @@ export class GameScene extends Phaser.Scene {
     }
     if (p.boat && this.wakeTick++ % 2 === 0) {
       this.fx.wake(p.x + (Math.random() - 0.5) * 12, p.y + 26);
+    } else if (!p.boat && p.speed > PLAYER.maxSpeed * 0.6 && this.wakeTick++ % 3 === 0) {
+      // Dust at speed: grey on grass, sandy in the desert, snow spray up north.
+      const grip = p.grip;
+      const tint = grip < 0.7 ? 0xf2f6fa : grip < 1 ? 0xd2a46a : 0x9aa1ab;
+      this.fx.puff(p.x + (Math.random() - 0.5) * 14, p.y + 26, tint);
     }
   }
 
@@ -306,6 +344,7 @@ export class GameScene extends Phaser.Scene {
     } else if (hit === 'oil' && !p.invulnerable) {
       p.skid();
       this.inputs.rumble(300, 0.3, 0.8);
+      audio.sfx('skid', p.x);
     }
   }
 
@@ -345,6 +384,7 @@ export class GameScene extends Phaser.Scene {
       if (this.lives < RULES.maxLives) {
         this.lives++;
         this.game.events.emit('hud-message', 'EXTRA CAR!', '#3fff8a');
+        audio.sfx('extraLife');
         this.inputs.rumble(250, 0.3, 0.7);
       }
     }
@@ -352,6 +392,8 @@ export class GameScene extends Phaser.Scene {
 
   private endGame(): void {
     this.gameOver = true;
+    audio.music(null);
+    audio.setEngine(false);
     this.game.events.emit('hud-message', 'MISSION FAILED', '#ff5a3c', RULES.gameOverDelay);
     this.time.delayedCall(RULES.gameOverDelay, () => {
       this.scene.start('GameOver', {
@@ -378,10 +420,18 @@ export class GameScene extends Phaser.Scene {
   }
 
   private setPaused(value: boolean): void {
+    if (value === this.paused) return;
     this.paused = value;
     this.pauseLayer.setVisible(value);
-    if (value) this.time.paused = true;
-    else this.time.paused = false;
+    this.time.paused = value;
+    if (value) {
+      this.pauseMenu.index = 0;
+      this.pauseMenu.refresh();
+      this.menuWait = 10;
+      audio.setEngine(false);
+    }
+    audio.muffle(value ? 0.85 : 0);
+    audio.sfx(value ? 'menuSelect' : 'menuBack');
   }
 
   private onBlur(): void {
@@ -391,7 +441,7 @@ export class GameScene extends Phaser.Scene {
   private buildPauseLayer(): void {
     const shade = this.add.rectangle(0, 0, GAME_WIDTH, GAME_HEIGHT, 0x000000, 0.6).setOrigin(0);
     const title = this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 - 30, 'PAUSED', {
+      .text(GAME_WIDTH / 2, 230, 'PAUSED', {
         fontFamily: FONT,
         fontSize: '42px',
         fontStyle: 'bold',
@@ -399,9 +449,19 @@ export class GameScene extends Phaser.Scene {
       })
       .setOrigin(0.5);
     this.pauseHint = this.add
-      .text(GAME_WIDTH / 2, GAME_HEIGHT / 2 + 24, '', { fontFamily: FONT, fontSize: '16px', color: COLORS.uiDim })
+      .text(GAME_WIDTH / 2, 620, '', { fontFamily: FONT, fontSize: '13px', color: COLORS.uiDim })
       .setOrigin(0.5);
-    this.pauseLayer = this.add.container(0, 0, [shade, title, this.pauseHint]).setDepth(DEPTH.overlay).setVisible(false);
+    this.pauseMenu = new Menu(this, GAME_WIDTH / 2, 320, [
+      { label: () => 'RESUME', select: () => this.setPaused(false) },
+      { label: () => 'RESTART', select: () => this.scene.restart() },
+      { label: () => 'CONTROLS', select: () => this.scene.launch('Controls', { from: 'Game' }) },
+      { label: () => 'SETTINGS', select: () => this.scene.launch('Settings', { from: 'Game' }) },
+      { label: () => 'QUIT TO TITLE', select: () => this.scene.start('Title') },
+    ]);
+    this.pauseLayer = this.add
+      .container(0, 0, [shade, title, this.pauseHint, this.pauseMenu.container])
+      .setDepth(DEPTH.overlay)
+      .setVisible(false);
   }
 
   private updateDebug(): void {

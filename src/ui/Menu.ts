@@ -1,0 +1,103 @@
+import Phaser from 'phaser';
+import { COLORS } from '../config';
+import type { InputState } from '../input/InputManager';
+import { audio } from '../audio/Audio';
+
+export const FONT = '"Courier New", monospace';
+
+export interface MenuItem {
+  /** Text shown (re-read every frame, so it can show live values). */
+  label: () => string;
+  /** Confirm pressed on this item. */
+  select?: () => void;
+  /** Left/right pressed on this item (sliders, toggles). */
+  adjust?: (dir: -1 | 1) => void;
+  /** Greyed out and skipped by the cursor. */
+  disabled?: () => boolean;
+}
+
+/**
+ * A vertical, controller-friendly menu: up/down moves, confirm selects,
+ * left/right adjusts. Drive it by calling `update(input)` each frame.
+ */
+export class Menu {
+  readonly container: Phaser.GameObjects.Container;
+  index = 0;
+  private texts: Phaser.GameObjects.Text[] = [];
+  private cursor: Phaser.GameObjects.Text;
+
+  constructor(
+    scene: Phaser.Scene,
+    x: number,
+    y: number,
+    private items: MenuItem[],
+    spacing = 38,
+    fontSize = 22,
+  ) {
+    this.texts = items.map((_, i) =>
+      scene.add
+        .text(x, y + i * spacing, '', { fontFamily: FONT, fontSize: `${fontSize}px`, fontStyle: 'bold', color: COLORS.ui })
+        .setOrigin(0.5),
+    );
+    this.cursor = scene.add.text(0, 0, '▶', { fontFamily: FONT, fontSize: `${fontSize - 4}px`, color: COLORS.uiAccent }).setOrigin(0.5);
+    scene.tweens.add({ targets: this.cursor, alpha: 0.35, duration: 380, yoyo: true, repeat: -1 });
+    this.container = scene.add.container(0, 0, [...this.texts, this.cursor]);
+    while (this.isDisabled(this.index) && this.index < items.length - 1) this.index++;
+    this.refresh();
+  }
+
+  private isDisabled(i: number): boolean {
+    return !!this.items[i].disabled?.();
+  }
+
+  /** Handle input; returns true if something was activated this frame. */
+  update(s: InputState): boolean {
+    let acted = false;
+    if (s.navY !== 0) {
+      const n = this.items.length;
+      let i = this.index;
+      for (let k = 0; k < n; k++) {
+        i = (i + s.navY + n) % n;
+        if (!this.isDisabled(i)) break;
+      }
+      if (i !== this.index) {
+        this.index = i;
+        audio.sfx('menuMove');
+      }
+    }
+    const item = this.items[this.index];
+    if (s.navX !== 0 && item.adjust) {
+      item.adjust(s.navX);
+      audio.sfx('menuMove');
+      acted = true;
+    }
+    if (s.confirmPressed && item.select && !this.isDisabled(this.index)) {
+      audio.sfx('menuSelect');
+      item.select();
+      acted = true;
+    }
+    this.refresh();
+    return acted;
+  }
+
+  refresh(): void {
+    this.texts.forEach((t, i) => {
+      const dis = this.isDisabled(i);
+      t.setText(this.items[i].label());
+      t.setColor(dis ? '#4a5566' : i === this.index ? COLORS.uiAccent : COLORS.ui);
+    });
+    const sel = this.texts[this.index];
+    this.cursor.setPosition(sel.x - sel.width / 2 - 20, sel.y);
+  }
+
+  setVisible(v: boolean): this {
+    this.container.setVisible(v);
+    return this;
+  }
+}
+
+/** "▮▮▮▮▯▯" volume bar for 0..1. */
+export function bar(v: number, n = 10): string {
+  const filled = Math.round(v * n);
+  return '■'.repeat(filled) + '□'.repeat(n - filled);
+}

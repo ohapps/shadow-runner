@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH } from '../config';
 import { InputManager } from '../input/InputManager';
 import { addScore, loadScores, qualifies, type ScoreEntry } from '../systems/HighScores';
+import { audio } from '../audio/Audio';
 
 const FONT = '"Courier New", monospace';
 const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.';
@@ -123,7 +124,10 @@ export class GameOverScene extends Phaser.Scene {
       }
     } else {
       this.prompt.setText(`PRESS ${this.inputs.label('confirm')} TO CONTINUE`);
-      if (ready && s.confirmPressed) this.scene.start('Title');
+      if (ready && s.confirmPressed) {
+        audio.sfx('menuSelect');
+        this.scene.start('Title');
+      }
     }
   }
 
@@ -176,11 +180,14 @@ export class GameOverScene extends Phaser.Scene {
     const n = LETTERS.length;
     this.initials[this.cursor] = (this.initials[this.cursor] + dir + n) % n;
     this.refreshEntry();
+    audio.sfx('menuMove');
   }
 
   private moveCursor(dir: number): void {
+    const before = this.cursor;
     this.cursor = Phaser.Math.Clamp(this.cursor + dir, 0, 2);
     this.refreshEntry();
+    if (this.cursor !== before) audio.sfx('menuMove');
   }
 
   private onTyped(e: KeyboardEvent): void {
@@ -210,6 +217,7 @@ export class GameOverScene extends Phaser.Scene {
       date: new Date().toISOString().slice(0, 10),
     };
     const { list, rank } = addScore(entry);
+    audio.sfx(rank >= 0 ? 'extraLife' : 'menuSelect');
     this.input.keyboard?.off('keydown', this.onTyped, this);
     this.entryLayer.setVisible(false);
     this.mode = 'table';

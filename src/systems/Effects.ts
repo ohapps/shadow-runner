@@ -1,5 +1,7 @@
 import Phaser from 'phaser';
 import { DEPTH } from '../config';
+import { audio } from '../audio/Audio';
+import { settings } from './Settings';
 
 /** Small helpers for one-shot visual effects. */
 export class Effects {
@@ -12,6 +14,7 @@ export class Effects {
   private trail: Phaser.GameObjects.Particles.ParticleEmitter;
   private water: Phaser.GameObjects.Particles.ParticleEmitter;
   private wakes: Phaser.GameObjects.Particles.ParticleEmitter;
+  private puffs: Phaser.GameObjects.Particles.ParticleEmitter;
   private popups: Array<{ text: Phaser.GameObjects.Text; life: number }> = [];
   private scorches: Phaser.GameObjects.Image[] = [];
 
@@ -100,11 +103,27 @@ export class Effects {
         emitting: false,
       })
       .setDepth(DEPTH.ground + 3);
+    this.puffs = scene.add
+      .particles(0, 0, 'spark', {
+        lifespan: { min: 250, max: 450 },
+        speed: { min: 10, max: 40 },
+        scale: { start: 0.35, end: 0.9 },
+        alpha: { start: 0.35, end: 0 },
+        emitting: false,
+      })
+      .setDepth(DEPTH.cars - 2);
+  }
+
+  /** Exhaust / kicked-up dust behind a fast car, tinted for the terrain. */
+  puff(x: number, y: number, tint: number): void {
+    this.puffs.setParticleTint(tint);
+    this.puffs.explode(1, x, y);
   }
 
   /** Spray when something hits the water (car becomes a boat, or a mine). */
   splash(x: number, y: number, size = 1): void {
     this.water.explode(Math.round(18 * size), x, y);
+    audio.sfx('splash', x, size);
   }
 
   /** Foam left behind a moving boat. */
@@ -115,11 +134,13 @@ export class Effects {
   /** Bullet impact sparks. */
   ricochet(x: number, y: number): void {
     this.sparks.explode(5, x, y);
+    audio.sfx('hit', x);
   }
 
   /** Muzzle flash at the gun barrels. */
   muzzle(x: number, y: number): void {
     this.sparks.explode(2, x, y);
+    audio.sfx('gun', x);
   }
 
   smokeScreen(x: number, y: number): void {
@@ -134,7 +155,15 @@ export class Effects {
     this.fire.explode(Math.round(28 * size), x, y);
     this.smoke.explode(Math.round(16 * size), x, y);
     this.debris.explode(Math.round(18 * size), x, y);
-    this.scene.cameras.main.shake(260 * size, 0.012 * size);
+    this.shake(260 * size, 0.012 * size);
+    audio.sfx(size >= 1 ? 'bigExplosion' : 'explosion', x, size);
+    // A brief warm flash for big blasts.
+    if (size >= 1 && settings.shake) this.scene.cameras.main.flash(90, 255, 190, 120, false);
+  }
+
+  /** Camera shake, unless the player turned it off. */
+  shake(duration: number, intensity: number): void {
+    if (settings.shake) this.scene.cameras.main.shake(duration, intensity);
   }
 
   /** Floating score text that drifts up and fades. */
@@ -164,7 +193,7 @@ export class Effects {
    * popups by `dt` seconds.
    */
   scroll(dy: number, dt = 0): void {
-    for (const em of [this.fire, this.smoke, this.debris, this.sparks, this.screen, this.trail, this.water, this.wakes]) {
+    for (const em of [this.fire, this.smoke, this.debris, this.sparks, this.screen, this.trail, this.water, this.wakes, this.puffs]) {
       em.forEachAlive((p) => {
         p.y += dy;
       }, this);

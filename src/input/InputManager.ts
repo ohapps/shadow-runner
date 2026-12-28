@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import { type BindAction, keyName, padName, settings } from '../systems/Settings';
+import { audio } from '../audio/Audio';
 
 export type InputDevice = 'keyboard' | 'gamepad';
 
@@ -91,8 +93,13 @@ export class InputManager {
 
   private scene: Phaser.Scene;
   private keys: Record<string, Phaser.Input.Keyboard.Key>;
-  private triggerFire = false;
-  private triggerSpecial = false;
+  /** Hysteresis state for analog triggers (LT=6, RT=7) used as buttons. */
+  private trig: boolean[] = [];
+  private prevTrig: boolean[] = [];
+  private keyCache = new Map<number, Phaser.Input.Keyboard.Key>();
+  /** Key codes pressed since the last update. Phaser's JustDown loses a tap
+   *  that goes down and up within one frame; this doesn't. */
+  private tapped = new Set<number>();
   private prevPadButtons: boolean[] = [];
   /** First pad poll only records state, so a button held over from the
    *  previous scene doesn't register as a fresh press. */
@@ -113,17 +120,17 @@ export class InputManager {
       d: K.D,
       w: K.W,
       s: K.S,
-      fire: K.SPACE,
-      fireAlt: K.J,
-      special: K.K,
-      specialAlt: K.SHIFT,
-      switchWeapon: K.L,
       pause: K.ESC,
       pauseAlt: K.P,
       confirm: K.ENTER,
       debug: K.F1,
       debugAlt: K.BACKTICK,
     }) as Record<string, Phaser.Input.Keyboard.Key>;
+
+    kb.on('keydown', this.onKeyDown, this);
+    // While this scene was paused under an overlay, presses belonged to the
+    // overlay: forget them, and re-prime the pad so held buttons don't count.
+    scene.events.on(Phaser.Scenes.Events.RESUME, this.reprime, this);
 
     // Stop the browser from scrolling / tabbing on game keys.
     kb.addCapture([K.SPACE, K.UP, K.DOWN, K.LEFT, K.RIGHT, K.F1]);
@@ -156,23 +163,27 @@ export class InputManager {
   update(): InputState {
     const s = this.state;
     const k = this.keys;
-    const JustDown = Phaser.Input.Keyboard.JustDown;
+    const JustDown = (key: Phaser.Input.Keyboard.Key) => this.tapped.has(key.keyCode);
 
     // ---------- keyboard ----------
+    // Steering, pause, confirm and debug are fixed; the rest come from settings.
+    const kHeld = (a: BindAction) => settings.keys[a].some((c) => this.key(c).isDown || this.tapped.has(c));
+    const kPressed = (a: BindAction) => settings.keys[a].some((c) => this.tapped.has(c));
+    const held = (key: Phaser.Input.Keyboard.Key) => key.isDown || this.tapped.has(key.keyCode);
     let kbSteer = 0;
-    if (k.left.isDown || k.a.isDown) kbSteer -= 1;
-    if (k.right.isDown || k.d.isDown) kbSteer += 1;
-    const kbThrottle = k.up.isDown || k.w.isDown ? 1 : 0;
-    const kbBrake = k.down.isDown || k.s.isDown ? 1 : 0;
-    const kbFire = k.fire.isDown || k.fireAlt.isDown;
-    const kbSpecial = k.special.isDown || k.specialAlt.isDown;
+    if (held(k.left) || held(k.a)) kbSteer -= 1;
+    if (held(k.right) || held(k.d)) kbSteer += 1;
+    const kbThrottle = kHeld('gas') ? 1 : 0;
+    const kbBrake = kHeld('brake') ? 1 : 0;
+    const kbFire = kHeld('fire');
+    const kbSpecial = kHeld('special');
 
-    const kbFirePressed = JustDown(k.fire) || JustDown(k.fireAlt);
-    const kbSpecialPressed = JustDown(k.special) || JustDown(k.specialAlt);
-    const kbSwitch = JustDown(k.switchWeapon);
+    const kbFirePressed = kPressed('fire');
+    const kbSpecialPressed = kPressed('special');
+    const kbSwitch = kPressed('switch');
     const kbPause = JustDown(k.pause) || JustDown(k.pauseAlt);
     const kbConfirm = JustDown(k.confirm) || kbFirePressed;
-    const kbBack = JustDown(k.pause);
+    const kbBack = kbPause && k.pause.isDown;
     const kbDebug = JustDown(k.debug) || JustDown(k.debugAlt);
 
     const kbActive =
@@ -196,8 +207,23 @@ export class InputManager {
     const pad = this.pad;
     if (pad) {
       const down = (i: number) => pad.isButtonDown(i);
-      const value = (i: number) => pad.getButtonValue(i);
+      const value = (i: number) => (i < pad.buttons.length ? pad.getButtonValue(i) : 0);
       const pressed = (i: number) => down(i) && !this.prevPadButtons[i];
+      const isTrigger = (i: number) => i === PadButton.LT || i === PadButton.RT;
+
+      // Triggers as buttons: Phaser's own pressed flag needs exactly 1.0,
+      // so read the analog value with hysteresis instead.
+      for (const i of [PadButton.LT, PadButton.RT]) {
+        this.prevTrig[i] = !!this.trig[i];
+        const v = value(i);
+        if (v >= FIRE_ON) this.trig[i] = true;
+        else if (v < FIRE_OFF) this.trig[i] = false;
+      }
+      const held = (a: BindAction) => settings.pad[a].some((i) => (isTrigger(i) ? this.trig[i] : down(i)));
+      const edge = (a: BindAction) =>
+        settings.pad[a].some((i) => (isTrigger(i) ? this.trig[i] && !this.prevTrig[i] : pressed(i)));
+      const analog = (a: BindAction) =>
+        Math.max(0, ...settings.pad[a].map((i) => (isTrigger(i) ? applyDeadzone(value(i), 0.06) : down(i) ? 1 : 0)));
 
       const lx = applyDeadzone(pad.leftStick.x, STICK_DEADZONE);
       const ly = applyDeadzone(pad.leftStick.y, STICK_DEADZONE);
@@ -206,29 +232,17 @@ export class InputManager {
       if (down(PadButton.Right)) dpadX += 1;
       padSteer = dpadX !== 0 ? dpadX : lx;
 
-      // Right trigger = fire (held = continuous). Read as analog with hysteresis.
-      const rtRaw = value(PadButton.RT);
-      const wasTriggerFire = this.triggerFire;
-      if (rtRaw >= FIRE_ON) this.triggerFire = true;
-      else if (rtRaw < FIRE_OFF) this.triggerFire = false;
-
-      // Left trigger = special weapon, same hysteresis.
-      const ltRaw = value(PadButton.LT);
-      const wasTriggerSpecial = this.triggerSpecial;
-      if (ltRaw >= FIRE_ON) this.triggerSpecial = true;
-      else if (ltRaw < FIRE_OFF) this.triggerSpecial = false;
-
-      // Gas: RB, D-pad up or stick pushed up. Brake: LB, D-pad down or stick down.
+      // Stick up / down always work as gas / brake too.
       const stickUp = ly < -0.5 ? Math.min(1, (-ly - 0.5) / 0.4) : 0;
       const stickDown = ly > 0.5 ? Math.min(1, (ly - 0.5) / 0.4) : 0;
-      padThrottle = Math.max(down(PadButton.RB) || down(PadButton.Up) ? 1 : 0, stickUp);
-      padBrake = Math.max(down(PadButton.LB) || down(PadButton.Down) ? 1 : 0, stickDown);
+      padThrottle = Math.max(analog('gas'), stickUp);
+      padBrake = Math.max(analog('brake'), stickDown);
 
-      padFire = this.triggerFire || down(PadButton.A);
-      padSpecial = this.triggerSpecial || down(PadButton.B);
-      padFirePressed = (this.triggerFire && !wasTriggerFire) || pressed(PadButton.A);
-      padSpecialPressed = (this.triggerSpecial && !wasTriggerSpecial) || pressed(PadButton.B);
-      padSwitch = pressed(PadButton.Y);
+      padFire = held('fire');
+      padSpecial = held('special');
+      padFirePressed = edge('fire');
+      padSpecialPressed = edge('special');
+      padSwitch = edge('switch');
       padPause = pressed(PadButton.Start);
       padConfirm = pressed(PadButton.A) || pressed(PadButton.Start);
       padBack = pressed(PadButton.B);
@@ -251,11 +265,15 @@ export class InputManager {
     } else {
       this.padPrimed = false;
       this.prevPadButtons = [];
-      this.triggerFire = false;
-      this.triggerSpecial = false;
+      this.trig = [];
+      this.prevTrig = [];
     }
 
-    if (padActive) this.lastDevice = 'gamepad';
+    if (padActive) {
+      this.lastDevice = 'gamepad';
+      // Some browsers accept a gamepad press as the gesture that allows sound.
+      if (!audio.running) audio.unlock();
+    }
     else if (kbActive) this.lastDevice = 'keyboard';
 
     // ---------- merge ----------
@@ -272,14 +290,20 @@ export class InputManager {
     s.backPressed = kbBack || padBack;
     s.debugPressed = kbDebug || padDebug;
     this.updateNav(pad);
+    this.tapped.clear();
     return s;
+  }
+
+  private onKeyDown(e: KeyboardEvent): void {
+    if (!e.repeat) this.tapped.add(e.keyCode);
   }
 
   /** Arrow keys / D-pad / stick → navX, navY pulses with key-repeat. */
   private updateNav(pad: Phaser.Input.Gamepad.Gamepad | null): void {
     const k = this.keys;
-    let x = (k.right.isDown ? 1 : 0) - (k.left.isDown ? 1 : 0);
-    let y = (k.down.isDown ? 1 : 0) - (k.up.isDown ? 1 : 0);
+    const held = (key: Phaser.Input.Keyboard.Key) => key.isDown || this.tapped.has(key.keyCode);
+    let x = (held(k.right) ? 1 : 0) - (held(k.left) ? 1 : 0);
+    let y = (held(k.down) ? 1 : 0) - (held(k.up) ? 1 : 0);
     if (pad && this.padPrimed) {
       const B = PadButton;
       if (x === 0) x = (pad.isButtonDown(B.Right) ? 1 : 0) - (pad.isButtonDown(B.Left) ? 1 : 0);
@@ -311,6 +335,7 @@ export class InputManager {
    * strong = low-frequency motor, weak = high-frequency motor (0..1).
    */
   rumble(duration: number, strong = 0.8, weak = 0.5): void {
+    if (!settings.rumble) return;
     const pad = this.pad;
     const actuator = pad?.vibration as
       | { playEffect?: (type: string, params: object) => Promise<unknown> }
@@ -329,24 +354,40 @@ export class InputManager {
       });
   }
 
+  /** Keyboard Key object for a key code (created on first use). */
+  private key(code: number): Phaser.Input.Keyboard.Key {
+    let k = this.keyCache.get(code);
+    if (!k) {
+      k = this.scene.input.keyboard!.addKey(code, true);
+      this.keyCache.set(code, k);
+    }
+    return k;
+  }
+
   /** Human-readable prompt label for an action, based on the last device used. */
-  label(action: 'fire' | 'special' | 'switch' | 'pause' | 'confirm' | 'throttle' | 'brake' | 'steer'): string {
+  label(action: 'fire' | 'special' | 'switch' | 'pause' | 'confirm' | 'back' | 'throttle' | 'brake' | 'steer'): string {
     const pad = this.lastDevice === 'gamepad';
+    const primary = (a: BindAction) => {
+      const c = (pad ? settings.pad : settings.keys)[a][0];
+      return c === undefined ? '—' : pad ? padName(c) : keyName(c);
+    };
     switch (action) {
       case 'fire':
-        return pad ? 'RT' : 'SPACE';
+        return primary('fire');
       case 'special':
-        return pad ? 'LT' : 'K';
+        return primary('special');
       case 'switch':
-        return pad ? 'Y' : 'L';
-      case 'pause':
-        return pad ? 'START' : 'ESC';
-      case 'confirm':
-        return pad ? 'A / START' : 'ENTER';
+        return primary('switch');
       case 'throttle':
-        return pad ? 'RB' : 'UP';
+        return primary('gas');
       case 'brake':
-        return pad ? 'LB' : 'DOWN';
+        return primary('brake');
+      case 'pause':
+        return pad ? 'MENU' : 'ESC';
+      case 'confirm':
+        return pad ? 'A' : 'ENTER';
+      case 'back':
+        return pad ? 'B' : 'ESC';
       case 'steer':
         return pad ? 'L-STICK' : 'ARROWS';
     }
@@ -363,7 +404,14 @@ export class InputManager {
     }
   }
 
+  private reprime(): void {
+    this.tapped.clear();
+    this.padPrimed = false;
+  }
+
   destroy(): void {
+    this.scene.input.keyboard?.off('keydown', this.onKeyDown, this);
+    this.scene.events.off(Phaser.Scenes.Events.RESUME, this.reprime, this);
     const gp = this.scene.input.gamepad;
     if (gp) {
       gp.off('disconnected', this.handleDisconnect, this);

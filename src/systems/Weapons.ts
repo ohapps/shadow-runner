@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { audio } from '../audio/Audio';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, WEAPONS } from '../config';
 import { Road } from '../road/Road';
 import type { RoadObjects } from '../road/RoadObjects';
@@ -201,15 +202,18 @@ export class Weapons {
     switch (kind) {
       case 'oil':
         this.objects.addSlick(player.x, pw - 36);
+        audio.sfx('oil', player.x);
         this.specialCooldown = 0.3;
         break;
       case 'smoke':
         if (this.smokeLeft > 0) return; // one cloud at a time
         this.smokeLeft = WEAPONS.smokeDuration;
+        audio.sfx('smoke', player.x);
         this.specialCooldown = 0.4;
         break;
       case 'missile':
         this.launchMissile(player, distance);
+        audio.sfx('missile', player.x);
         this.specialCooldown = 0.35;
         break;
     }

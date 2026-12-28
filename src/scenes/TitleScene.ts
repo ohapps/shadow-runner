@@ -4,6 +4,8 @@ import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
 import { loadScores } from '../systems/HighScores';
 import { formatRow } from './GameOverScene';
+import { audio } from '../audio/Audio';
+import { Menu } from '../ui/Menu';
 
 const FONT = '"Courier New", monospace';
 
@@ -13,7 +15,9 @@ export class TitleScene extends Phaser.Scene {
   private distance = 0;
   private prompt!: Phaser.GameObjects.Text;
   private padStatus!: Phaser.GameObjects.Text;
-  private controls!: Phaser.GameObjects.Text;
+  private menu!: Menu;
+  private soundHint!: Phaser.GameObjects.Text;
+  private readyAt = 0;
 
   constructor() {
     super('Title');
@@ -67,31 +71,52 @@ export class TitleScene extends Phaser.Scene {
         .setDepth(60);
     });
 
-    this.prompt = this.add
-      .text(GAME_WIDTH / 2, 470, '', { fontFamily: FONT, fontSize: '20px', color: COLORS.ui })
-      .setOrigin(0.5)
-      .setDepth(60);
-    this.tweens.add({ targets: this.prompt, alpha: 0.25, duration: 650, yoyo: true, repeat: -1 });
+    this.menu = new Menu(
+      this,
+      GAME_WIDTH / 2,
+      480,
+      [
+        { label: () => 'START MISSION', select: () => this.startGame() },
+        { label: () => 'CONTROLS', select: () => this.scene.launch('Controls', { from: 'Title' }) },
+        { label: () => 'SETTINGS', select: () => this.scene.launch('Settings', { from: 'Title' }) },
+      ],
+      44,
+      22,
+    );
+    this.menu.container.setDepth(60);
 
-    this.controls = this.add
-      .text(GAME_WIDTH / 2, 590, '', {
+    this.prompt = this.add
+      .text(GAME_WIDTH / 2, 640, '', {
         fontFamily: FONT,
-        fontSize: '14px',
+        fontSize: '13px',
         color: COLORS.uiDim,
         align: 'center',
-        lineSpacing: 6,
+        backgroundColor: '#05070bd0',
+        padding: { x: 8, y: 5 },
       })
       .setOrigin(0.5)
       .setDepth(60);
+
+    this.soundHint = this.add
+      .text(GAME_WIDTH / 2, 690, 'PRESS ANY KEY OR CLICK TO ENABLE SOUND', {
+        fontFamily: FONT,
+        fontSize: '12px',
+        color: '#ffd23f',
+      })
+      .setOrigin(0.5)
+      .setDepth(60);
+    this.tweens.add({ targets: this.soundHint, alpha: 0.3, duration: 700, yoyo: true, repeat: -1 });
 
     this.padStatus = this.add
       .text(GAME_WIDTH / 2, GAME_HEIGHT - 30, '', { fontFamily: FONT, fontSize: '12px', color: COLORS.uiDim })
       .setOrigin(0.5)
       .setDepth(60);
 
-    // Browsers only expose a gamepad after a button press; any press on the
-    // title screen both "wakes" the pad and starts the game.
-    this.input.gamepad?.once('down', () => this.startGame());
+    audio.music('title');
+    audio.setEngine(false);
+    this.readyAt = this.time.now + 300;
+    // Returning from Settings/Controls: ignore the press that closed them.
+    this.events.on(Phaser.Scenes.Events.RESUME, () => (this.readyAt = this.time.now + 150));
   }
 
   update(_time: number, delta: number): void {
@@ -101,18 +126,16 @@ export class TitleScene extends Phaser.Scene {
     this.road.draw(this.distance);
 
     const pad = this.inputs.pad;
-    const usingPad = this.inputs.lastDevice === 'gamepad';
-    this.prompt.setText(usingPad ? 'PRESS  A  TO  START' : 'PRESS  ENTER  TO  START');
-    this.controls.setText(
-      usingPad
-        ? 'STEER  L-STICK / D-PAD\nGAS  RB / STICK UP     BRAKE  LB / STICK DOWN\nFIRE  RT (HOLD) / A     SPECIAL  LT / B     SWITCH  Y\nPAUSE  START     DEBUG  VIEW'
-        : 'STEER  ← →  or  A D\nGAS  ↑ / W     BRAKE  ↓ / S\nFIRE  SPACE     SPECIAL  K     SWITCH  L\nPAUSE  ESC     DEBUG  F1',
+    this.prompt.setText(
+      `↑ ↓  CHOOSE     ${this.inputs.label('confirm')}  SELECT\n` +
+        `FIRE ${this.inputs.label('fire')}   SPECIAL ${this.inputs.label('special')}   GAS ${this.inputs.label('throttle')}   BRAKE ${this.inputs.label('brake')}`,
     );
+    this.soundHint.setVisible(!audio.running);
     this.padStatus.setText(
       pad ? `CONTROLLER: ${pad.id.slice(0, 48)}` : 'NO CONTROLLER DETECTED - PRESS ANY BUTTON ON IT',
     );
 
-    if (s.confirmPressed) this.startGame();
+    if (this.time.now > this.readyAt) this.menu.update(s);
   }
 
   private startGame(): void {

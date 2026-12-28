@@ -6,6 +6,8 @@ import { TitleScene } from './scenes/TitleScene';
 import { GameScene } from './scenes/GameScene';
 import { HudScene } from './scenes/HudScene';
 import { GameOverScene } from './scenes/GameOverScene';
+import { SettingsScene } from './scenes/SettingsScene';
+import { ControlsScene } from './scenes/ControlsScene';
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -23,7 +25,7 @@ const config: Phaser.Types.Core.GameConfig = {
     keyboard: true,
     gamepad: true,
   },
-  scene: [BootScene, PreloadScene, TitleScene, GameScene, HudScene, GameOverScene],
+  scene: [BootScene, PreloadScene, TitleScene, GameScene, HudScene, GameOverScene, SettingsScene, ControlsScene],
 };
 
 const game = new Phaser.Game(config);
@@ -31,4 +33,5 @@ const game = new Phaser.Game(config);
 // Handy for debugging from the browser console.
 if (import.meta.env.DEV) {
   (window as unknown as { game: Phaser.Game }).game = game;
+  void import('./audio/Audio').then(({ audio }) => ((window as unknown as { audio: unknown }).audio = audio));
 }
