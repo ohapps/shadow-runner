@@ -45,7 +45,7 @@ export class HudScene extends Phaser.Scene {
     this.crashText = this.add.text(12, 28, '', { fontFamily: FONT, fontSize: '11px', color: COLORS.uiDim });
 
     this.speedText = this.add
-      .text(GAME_WIDTH - 12, 8, '000 KM/H', { fontFamily: FONT, fontSize: '16px', color: COLORS.uiAccent })
+      .text(GAME_WIDTH - 12, 8, '000 MPH', { fontFamily: FONT, fontSize: '16px', color: COLORS.uiAccent })
       .setOrigin(1, 0);
     this.add.rectangle(GAME_WIDTH - 132, 30, 120, 6, 0x1b2430).setOrigin(0);
     this.speedBar = this.add.rectangle(GAME_WIDTH - 132, 30, 0, 6, 0x3fe0ff).setOrigin(0);
@@ -90,9 +90,9 @@ export class HudScene extends Phaser.Scene {
 
   private onHud(d: HudData): void {
     this.scoreText.setText(`SCORE ${Math.floor(d.score).toString().padStart(6, '0')}`);
-    // Display speed: map px/s to a plausible km/h figure.
-    const kmh = Math.round((d.speed / PLAYER.maxSpeed) * 320);
-    this.speedText.setText(`${kmh.toString().padStart(3, '0')} KM/H`);
+    // Display speed: map px/s to a plausible MPH figure (top speed 200).
+    const mph = Math.round((d.speed / PLAYER.maxSpeed) * 200);
+    this.speedText.setText(`${mph.toString().padStart(3, '0')} MPH`);
     this.speedBar.width = 120 * (d.speed / PLAYER.maxSpeed);
     this.speedBar.fillColor = d.speed > PLAYER.maxSpeed * 0.85 ? 0xff5a3c : 0x3fe0ff;
     const parts: string[] = [];
