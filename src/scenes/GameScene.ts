@@ -9,6 +9,8 @@ import { PlayerCar } from '../entities/PlayerCar';
 import { Effects } from '../systems/Effects';
 import { Traffic, type SpawnKind } from '../systems/Traffic';
 import { SPECIALS, Weapons } from '../systems/Weapons';
+import { DayNight } from '../systems/DayNight';
+import { ZONE_LENGTH, ZONES, zoneAt, zoneIndexAt } from '../road/zones';
 import type { HudData } from './HudScene';
 
 const FONT = '"Courier New", monospace';
@@ -23,6 +25,10 @@ export class GameScene extends Phaser.Scene {
   private fx!: Effects;
   private traffic!: Traffic;
   private weapons!: Weapons;
+  private dayNight!: DayNight;
+  /** Which zone stretch the player is in (counts up; zone = n % ZONES.length). */
+  private zoneNum = 0;
+  private wakeTick = 0;
   private toolKeys: Phaser.Input.Keyboard.Key[] = [];
   private spawnKeys: Array<[Phaser.Input.Keyboard.Key, SpawnKind]> = [];
 
@@ -99,6 +105,17 @@ export class GameScene extends Phaser.Scene {
       truckIncoming: () => this.game.events.emit('hud-message', 'SUPPLY TRUCK AHEAD', '#3fff8a'),
     });
     this.weapons = new Weapons(this, this.objects, this.traffic, this.fx);
+    this.objects.onMine = (x, w) => {
+      const y = Road.screenAt(w, this.distance);
+      this.fx.explosion(x, y, 0.6);
+      this.fx.splash(x, y, 1.3);
+    };
+    this.zoneNum = 0;
+    this.dayNight = new DayNight(this);
+    this.dayNight.onPhase = (phase) => {
+      if (phase === 'dusk') this.game.events.emit('hud-message', 'SUNDOWN - HEADLIGHTS ON', '#ffb13b');
+      else if (phase === 'dawn') this.game.events.emit('hud-message', 'DAYBREAK', '#ffd23f');
+    };
 
     this.buildPauseLayer();
     this.debugText = this.add
@@ -124,8 +141,8 @@ export class GameScene extends Phaser.Scene {
       [K.MINUS, 'drone'],
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
-    // Debug: T spawns a supply truck, Y fills every special weapon, U ends the free run.
-    this.toolKeys = [K.T, K.Y, K.U].map((k) => this.input.keyboard!.addKey(k));
+    // Debug: T supply truck, Y fill specials, U end free run, N next time of day, R river.
+    this.toolKeys = [K.T, K.Y, K.U, K.N, K.R].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scene.stop('Hud'));
@@ -155,6 +172,8 @@ export class GameScene extends Phaser.Scene {
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[0])) this.traffic.spawn('truck', this.distance);
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[1])) this.weapons.fillAll();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[2]) && this.freeRun > 0) this.freeRun = 0.001;
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[3])) this.dayNight.skip();
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[4])) this.road.forceNext('river');
     }
 
     if (this.paused) {
@@ -163,6 +182,7 @@ export class GameScene extends Phaser.Scene {
       return;
     }
 
+    this.updateTerrain();
     this.player.update(input, dt);
 
     const dy = this.player.status === 'driving' ? this.player.speed * dt : PLAYER.cruiseSpeed * 0.25 * dt;
@@ -178,6 +198,9 @@ export class GameScene extends Phaser.Scene {
 
     this.checkRoadEdge();
     this.checkHazards();
+    this.updateBoat();
+    if (this.player.status === 'driving') this.dayNight.advance(dt);
+    this.updateLights();
 
     if (this.player.status === 'driving') {
       // Score: distance covered, with a bonus for driving fast.
@@ -210,6 +233,58 @@ export class GameScene extends Phaser.Scene {
     this.updateDebug();
   }
 
+  /** Grip from the zone (or the river), and announce new zones. */
+  private updateTerrain(): void {
+    const p = this.player;
+    const w = Road.worldAt(p.y, this.distance);
+    const zone = zoneAt(w);
+    const onWater = this.road.sample(w).surface === 'water';
+    p.grip = onWater ? 0.45 : zone.grip;
+
+    const n = Math.floor(Math.max(0, w) / ZONE_LENGTH);
+    if (n !== this.zoneNum) {
+      this.zoneNum = n;
+      const hint = zone.grip < 0.7 ? ' - ICY ROADS' : '';
+      this.game.events.emit('hud-message', `ENTERING ${zone.name}${hint}`, '#e6f1ff', 2200);
+    }
+  }
+
+  /** Car ⇄ boat when crossing onto or off the river. */
+  private updateBoat(): void {
+    const p = this.player;
+    if (p.status !== 'driving') return;
+    const w = Road.worldAt(p.y, this.distance);
+    const onWater = this.road.sample(w).surface === 'water';
+    if (p.setBoat(onWater)) {
+      this.fx.splash(p.x, p.y + (onWater ? -20 : 20), onWater ? 1.2 : 0.7);
+      this.inputs.rumble(220, 0.5, 0.4);
+    }
+    if (p.boat && this.wakeTick++ % 2 === 0) {
+      this.fx.wake(p.x + (Math.random() - 0.5) * 12, p.y + 26);
+    }
+  }
+
+  /** Feed every light source to the night overlay. */
+  private updateLights(): void {
+    const dn = this.dayNight;
+    const p = this.player;
+    if (p.status === 'driving' && p.sprite.visible) {
+      dn.headlight(p.x, p.y - 22, 1, p.sprite.angle);
+      dn.glow(p.x, p.y, 34, 0.7);
+    }
+    for (const v of this.traffic.vehicles) {
+      const y = Road.screenAt(v.w, this.distance);
+      if (y < -320 || y > GAME_HEIGHT + 40) continue;
+      dn.headlight(v.x, y - v.hh + 2, v.kind === 'truck' ? 0.7 : 0.55, v.sprite.angle, 0.9);
+      dn.glow(v.x, y + v.hh, 16, 0.6); // tail lights
+    }
+    for (const d of this.traffic.drones) dn.glow(d.x, d.y, 46, 0.9);
+    this.traffic.projectiles.forEachLight((x, y, r) => dn.glow(x, y, r, 0.9));
+    const blink = Math.floor(this.time.now / 300) % 2 === 0;
+    for (const m of this.objects.mines) dn.glow(m.x, m.y, blink ? 22 : 12, 0.9);
+    dn.render();
+  }
+
   private checkRoadEdge(): void {
     const p = this.player;
     if (p.status !== 'driving' || p.invulnerable) return;
@@ -226,7 +301,7 @@ export class GameScene extends Phaser.Scene {
     const p = this.player;
     if (p.status !== 'driving') return;
     const hit = this.objects.collide(p.x, Road.worldAt(p.y, this.distance), 11, 22);
-    if (hit === 'barrier' && !p.invulnerable) {
+    if ((hit === 'barrier' || hit === 'mine') && !p.invulnerable) {
       this.crashPlayer();
     } else if (hit === 'oil' && !p.invulnerable) {
       p.skid();
@@ -342,7 +417,8 @@ export class GameScene extends Phaser.Scene {
         `dist    ${this.distance.toFixed(0)}`,
         `speed   ${p.speed.toFixed(0)}  vx ${p.lateralVelocity.toFixed(0)}`,
         `status  ${p.status}${p.invulnerable ? ' (inv)' : ''}  lives ${this.lives}  free ${this.freeRun.toFixed(1)}  next+ ${this.nextExtraLife}`,
-        `piece   ${this.road.describe(w)}`,
+        `piece   ${this.road.describe(w)}  zone ${ZONES[zoneIndexAt(w)].name.split(' ')[0]}  grip ${p.grip.toFixed(2)}`,
+        `time    ${this.dayNight.phase}  dark ${this.dayNight.darkness.toFixed(2)}`,
         `road    ${r.outerLeft.toFixed(0)}..${r.outerRight.toFixed(0)}  diff ${Road.difficultyAt(w).toFixed(2)}`,
         `input   ${this.inputs.lastDevice}`,
         `steer   ${s.steer.toFixed(2)}  gas ${s.throttle.toFixed(2)}  brk ${s.brake.toFixed(2)}`,
@@ -350,7 +426,7 @@ export class GameScene extends Phaser.Scene {
         `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
         `weapons ${this.weapons.debugText}`,
-        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U end free run`,
+        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U free run  N time  R river`,
       ].join('\n'),
     );
   }

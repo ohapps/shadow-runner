@@ -10,6 +10,8 @@ export class Effects {
   private sparks: Phaser.GameObjects.Particles.ParticleEmitter;
   private screen: Phaser.GameObjects.Particles.ParticleEmitter;
   private trail: Phaser.GameObjects.Particles.ParticleEmitter;
+  private water: Phaser.GameObjects.Particles.ParticleEmitter;
+  private wakes: Phaser.GameObjects.Particles.ParticleEmitter;
   private popups: Array<{ text: Phaser.GameObjects.Text; life: number }> = [];
   private scorches: Phaser.GameObjects.Image[] = [];
 
@@ -77,6 +79,37 @@ export class Effects {
         emitting: false,
       })
       .setDepth(DEPTH.fx - 1);
+    this.water = scene.add
+      .particles(0, 0, 'spark', {
+        lifespan: { min: 300, max: 650 },
+        speed: { min: 60, max: 200 },
+        scale: { start: 0.9, end: 0.2 },
+        alpha: { start: 0.9, end: 0 },
+        tint: [0xffffff, 0xcfe8ff, 0x7fb6e0],
+        emitting: false,
+      })
+      .setDepth(DEPTH.fx);
+    // Boat wakes sit on the water, under the boats.
+    this.wakes = scene.add
+      .particles(0, 0, 'spark', {
+        lifespan: { min: 500, max: 900 },
+        speed: { min: 4, max: 18 },
+        scale: { start: 0.5, end: 1.4 },
+        alpha: { start: 0.45, end: 0 },
+        tint: [0xffffff, 0xcfe8ff],
+        emitting: false,
+      })
+      .setDepth(DEPTH.ground + 3);
+  }
+
+  /** Spray when something hits the water (car becomes a boat, or a mine). */
+  splash(x: number, y: number, size = 1): void {
+    this.water.explode(Math.round(18 * size), x, y);
+  }
+
+  /** Foam left behind a moving boat. */
+  wake(x: number, y: number): void {
+    this.wakes.explode(1, x, y);
   }
 
   /** Bullet impact sparks. */
@@ -131,7 +164,7 @@ export class Effects {
    * popups by `dt` seconds.
    */
   scroll(dy: number, dt = 0): void {
-    for (const em of [this.fire, this.smoke, this.debris, this.sparks, this.screen, this.trail]) {
+    for (const em of [this.fire, this.smoke, this.debris, this.sparks, this.screen, this.trail, this.water, this.wakes]) {
       em.forEachAlive((p) => {
         p.y += dy;
       }, this);

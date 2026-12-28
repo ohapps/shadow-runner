@@ -31,6 +31,16 @@ export const VEHICLES: Record<VehicleKind, VehicleDef> = {
   truck: { texture: 'supply-truck', hw: 15, hh: 42, mass: 4, hostile: false, score: 0, lateral: 90, label: 'SUPPLY', hp: Infinity },
 };
 
+/** Water form of each vehicle (same footprint as the car). */
+const BOAT_TEXTURE: Record<VehicleKind, string> = {
+  sedan: 'boat-civ',
+  van: 'boat-civ-big',
+  rammer: 'boat-rammer',
+  spiker: 'boat-spiker',
+  gunner: 'boat-gunner',
+  truck: 'boat-barge',
+};
+
 /** Civilian paint colours (multiplied over the light body texture). */
 const PAINT = [0xffffff, 0x6fa8ff, 0xe8c35a, 0x4fc2a8, 0xb9c0c9, 0xf0955a, 0x9fd36a];
 
@@ -89,6 +99,9 @@ export class Vehicle {
   /** Supply truck: has the player docked yet, and is the ramp lowered? */
   docked = false;
   rampOpen = false;
+  /** On river water (drawn as a boat). `wasOnWater` lets Traffic spot the splash. */
+  onWater = false;
+  wasOnWater = false;
 
   private paint = 0xffffff;
   private flashLeft = 0;
@@ -223,6 +236,8 @@ export class Vehicle {
     this.contactCooldown = Math.max(0, this.contactCooldown - dt);
 
     const r = ctx.road.sample(this.w, this.sample);
+    this.wasOnWater = this.onWater;
+    this.onWater = r.surface === 'water';
     this.computeSpan(r, ctx);
     let targetX: number;
     let targetSpeed: number;
@@ -304,11 +319,14 @@ export class Vehicle {
     } else {
       s.clearTint();
     }
+    const base = this.onWater ? BOAT_TEXTURE[this.kind] : this.def.texture;
     if (this.kind === 'truck') {
       // The open texture is taller (ramp hangs off the back); keep the body still.
       const open = this.rampOpen && !this.docked;
-      s.setTexture(open ? 'supply-truck-open' : 'supply-truck');
+      s.setTexture(open ? `${base}-open` : base);
       s.setOrigin(0.5, open ? 42 / 98 : 0.5);
+    } else if (s.texture.key !== base) {
+      s.setTexture(base);
     }
 
     if (this.blades.length) {

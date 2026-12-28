@@ -14,13 +14,17 @@ interface ActiveObject {
 }
 
 /** 'slick' is oil the player dropped, so wrecks it causes are the player's doing. */
-export type HazardHit = 'barrier' | 'oil' | 'slick' | null;
+export type HazardHit = 'barrier' | 'mine' | 'oil' | 'slick' | null;
 
 /** Collision half-extents for hazards (world px). */
 const HIT: Partial<Record<RoadObjectKind, { hw: number; hh: number }>> = {
   barrier: { hw: 12, hh: 6 },
   oil: { hw: 13, hh: 8 },
+  mine: { hw: 9, hh: 9 },
 };
+
+/** Hazards that block the way (AI steers around them; touching one is fatal). */
+const SOLID = (k: RoadObjectKind) => k === 'barrier' || k === 'mine';
 
 /**
  * Spawns roadside signs and on-road hazards emitted by the road generator,
@@ -33,6 +37,8 @@ export class RoadObjects {
   private active: ActiveObject[] = [];
   private pools = new Map<string, Phaser.GameObjects.Image[]>();
   private scratch = newSample();
+  /** Called when a mine goes off at screen x, world w. */
+  onMine?: (x: number, w: number) => void;
 
   constructor(scene: Phaser.Scene, road: Road) {
     this.scene = scene;
@@ -62,7 +68,34 @@ export class RoadObjects {
         continue;
       }
       o.sprite.y = Road.screenAt(o.w, distance);
+      if (o.kind === 'mine') o.sprite.setScale(1 + 0.06 * Math.sin(o.w * 0.05 + this.scene.time.now * 0.004));
     }
+  }
+
+  /** Screen positions of mines (for their warning lights at night). */
+  get mines(): Array<{ x: number; y: number }> {
+    return this.active.filter((o) => o.kind === 'mine').map((o) => ({ x: o.sprite.x, y: o.sprite.y }));
+  }
+
+  /** A bullet at (x, w): detonate any mine it touches. Returns true on a hit. */
+  shootMine(x: number, w: number): boolean {
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const o = this.active[i];
+      if (o.kind !== 'mine') continue;
+      if (Math.abs(o.w - w) < 12 && Math.abs(o.sprite.x - x) < 11) {
+        this.detonate(i);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private detonate(index: number): void {
+    const o = this.active[index];
+    const x = o.sprite.x;
+    const w = o.w;
+    this.release(index);
+    this.onMine?.(x, w);
   }
 
   private spawn(spec: RoadObjectSpec): void {
@@ -79,7 +112,7 @@ export class RoadObjects {
     } else {
       const frac = spec.frac ?? 0.5;
       x = r.outerLeft + (r.outerRight - r.outerLeft) * frac;
-      depth = spec.kind === 'oil' ? DEPTH.ground + 1 : DEPTH.cars - 1;
+      depth = spec.kind === 'oil' ? DEPTH.ground + 1 : spec.kind === 'mine' ? DEPTH.ground + 2 : DEPTH.cars - 1;
     }
 
     const sprite = this.acquire(spec.kind).setPosition(x, 0).setDepth(depth).setVisible(true);
@@ -100,12 +133,17 @@ export class RoadObjects {
    */
   collide(x: number, w: number, halfW: number, halfH: number): HazardHit {
     let result: HazardHit = null;
-    for (const o of this.active) {
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const o = this.active[i];
       const hit = HIT[o.kind];
       if (!hit || o.used || o.playerMade) continue;
       if (Math.abs(o.w - w) > hit.hh + halfH) continue;
       if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
       if (o.kind === 'barrier') return 'barrier';
+      if (o.kind === 'mine') {
+        this.detonate(i);
+        return 'mine';
+      }
       if (o.kind === 'oil') {
         o.used = true;
         result = 'oil';
@@ -117,12 +155,17 @@ export class RoadObjects {
   /** Hazard test for AI vehicles. Unlike `collide`, oil is never used up. */
   hitTest(x: number, w: number, halfW: number, halfH: number): HazardHit {
     let result: HazardHit = null;
-    for (const o of this.active) {
+    for (let i = this.active.length - 1; i >= 0; i--) {
+      const o = this.active[i];
       const hit = HIT[o.kind];
       if (!hit) continue;
       if (Math.abs(o.w - w) > hit.hh + halfH) continue;
       if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
       if (o.kind === 'barrier') return 'barrier';
+      if (o.kind === 'mine') {
+        this.detonate(i);
+        return 'mine';
+      }
       if (result !== 'slick') result = o.playerMade ? 'slick' : 'oil';
     }
     return result;
@@ -135,12 +178,12 @@ export class RoadObjects {
   barrierAhead(x: number, w: number, ahead: number, halfW: number): boolean {
     const reach = halfW + (HIT.barrier?.hw ?? 12) + 6;
     for (const o of this.active) {
-      if (o.kind !== 'barrier' || o.w < w || o.w > w + ahead) continue;
+      if (!SOLID(o.kind) || o.w < w || o.w > w + ahead) continue;
       if (Math.abs(o.sprite.x - x) < reach) return true;
     }
     for (const p of this.pending) {
       if (p.w > w + ahead) break; // sorted by w
-      if (p.kind !== 'barrier' || p.w < w) continue;
+      if (!SOLID(p.kind) || p.w < w) continue;
       const r = this.road.sample(p.w, this.scratch);
       const bx = r.outerLeft + (r.outerRight - r.outerLeft) * (p.frac ?? 0.5);
       if (Math.abs(bx - x) < reach) return true;

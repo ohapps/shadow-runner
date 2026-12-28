@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { generateVehicleTextures } from './vehicles';
+import { generateEnvironmentTextures } from './environment';
 
 /**
  * All Phase 1 art is generated at runtime with Graphics so there are no
@@ -16,6 +17,7 @@ export function generateTextures(scene: Phaser.Scene): void {
   barrier(scene);
   oil(scene);
   generateVehicleTextures(scene);
+  generateEnvironmentTextures(scene);
 }
 
 /** Diamond warning signs on a post, each with a simple symbol. */

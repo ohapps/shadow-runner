@@ -10,6 +10,10 @@ import {
   SHAPE,
   smoothstep,
 } from './pieces';
+import { zoneForStrip } from './zones';
+
+/** What the drivable span is made of. */
+export type Surface = 'road' | 'ramp' | 'water';
 
 export interface Span {
   left: number;
@@ -23,8 +27,11 @@ export interface RoadSample {
   spans: [Span, Span];
   outerLeft: number;
   outerRight: number;
+  /** Open water under a bridge (the whole width, not drivable). */
   water: boolean;
   shore: boolean;
+  /** Drivable surface: asphalt, a boat-launch ramp, or river water. */
+  surface: Surface;
   kind: PieceKind;
   /** 0..1 progress through the current piece. */
   t: number;
@@ -41,6 +48,7 @@ export function newSample(): RoadSample {
     outerRight: 0,
     water: false,
     shore: false,
+    surface: 'road',
     kind: 'straight',
     t: 0,
   };
@@ -48,8 +56,8 @@ export function newSample(): RoadSample {
 
 /** How far ahead of the top of the screen pieces are generated. */
 const LOOKAHEAD = 1600;
-/** Distance over which difficulty ramps from 0 to 1. */
-const DIFFICULTY_DISTANCE = 30000;
+/** Difficulty approaches 1 with this world-distance time constant (63% at this distance). */
+const DIFFICULTY_SCALE = 45000;
 
 /**
  * Chunk-based road. Pieces are generated lazily ahead of the camera and
@@ -93,7 +101,8 @@ export class Road {
   }
 
   static difficultyAt(w: number): number {
-    return Phaser.Math.Clamp(w / DIFFICULTY_DISTANCE, 0, 1);
+    // Keeps rising for the whole run: ~0.5 after 30k, ~0.8 after 72k, ~0.93 after 120k.
+    return w <= 0 ? 0 : 1 - Math.exp(-w / DIFFICULTY_SCALE);
   }
 
   /** Queue a piece kind to be generated next (debug). */
@@ -122,7 +131,7 @@ export class Road {
     while (last.start + last.length < untilW) {
       const start = last.start + last.length;
       const difficulty = Road.difficultyAt(start);
-      const kind = this.forced.shift() ?? chooseKind(this.rng, difficulty, last.kind);
+      const kind = this.forced.shift() ?? chooseKind(this.rng, difficulty, last.kind, start);
       last = buildPiece(kind, start, last.to, this.rng, difficulty, this.pendingObjects);
       this.pieces.push(last);
     }
@@ -149,6 +158,7 @@ export class Road {
     let median = 0;
     let water = false;
     let shore = false;
+    let surface: Surface = 'road';
 
     const R = SHAPE.ramp;
     const env = smoothstep(0, R, d) * (1 - smoothstep(p.length - R, p.length, d));
@@ -176,6 +186,28 @@ export class Road {
       case 'construction':
         half = Phaser.Math.Linear(half, Math.max(half, SHAPE.workHalf), env);
         break;
+      case 'river': {
+        const rv = p.river!;
+        // Road narrows to the dock, then: launch ramp → river → exit ramp → road.
+        half = Phaser.Math.Linear(half, SHAPE.dockHalf, env);
+        const L = SHAPE.launch;
+        const in0 = R;
+        const in1 = R + L;
+        const out0 = p.length - R - L;
+        const out1 = p.length - R;
+        if ((d >= in0 && d < in1) || (d > out0 && d <= out1)) surface = 'ramp';
+        else if (d >= in1 && d <= out0) surface = 'water';
+        const O = SHAPE.riverOpen;
+        const open = smoothstep(in1, in1 + O, d) * (1 - smoothstep(out0 - O, out0, d));
+        half = Phaser.Math.Linear(half, rv.half, open);
+        center += Math.sin(d / rv.period + rv.phase) * rv.amp * open;
+        if (rv.island) {
+          const a = p.length * 0.33;
+          const b = p.length * 0.67;
+          median = SHAPE.islandHalf * smoothstep(a, a + 300, d) * (1 - smoothstep(b - 300, b, d));
+        }
+        break;
+      }
       default:
         break;
     }
@@ -199,6 +231,7 @@ export class Road {
     }
     target.water = water;
     target.shore = shore;
+    target.surface = surface;
     target.kind = p.kind;
     target.t = t;
     return target;
@@ -238,8 +271,6 @@ export class Road {
     const strip = ROAD.stripHeight;
     const r = newSample();
 
-    g.fillStyle(COLORS.grass);
-    g.fillRect(0, 0, GAME_WIDTH, GAME_HEIGHT);
 
     const topWorld = Road.worldAt(0, distance);
     const firstStripWorld = Math.ceil(topWorld / strip) * strip;
@@ -251,6 +282,7 @@ export class Road {
       this.sample(w, r);
       const band = Math.floor(w / strip);
       const onBridge = r.water || r.shore;
+      const zone = zoneForStrip(w, (hash(band * 7 + 3) % 1000) / 1000);
 
       // ---- terrain ----
       if (r.water) {
@@ -262,10 +294,10 @@ export class Road {
           g.fillRect(h % GAME_WIDTH, y + 3, 14 + (h % 12), 2);
         }
       } else if (r.shore) {
-        g.fillStyle(COLORS.sand);
+        g.fillStyle(zone.shore);
         g.fillRect(0, y, GAME_WIDTH, strip);
-      } else if (Math.floor(w / 64) % 2 === 0) {
-        g.fillStyle(COLORS.grassDark);
+      } else {
+        g.fillStyle(Math.floor(w / 64) % 2 === 0 ? zone.groundAlt : zone.ground);
         g.fillRect(0, y, GAME_WIDTH, strip);
       }
 
@@ -273,6 +305,24 @@ export class Road {
       for (let i = 0; i < r.count; i++) {
         const s = r.spans[i];
         const width = s.right - s.left;
+
+        if (r.surface === 'water') {
+          this.drawRiverStrip(g, s, w, y, band, zone.shore);
+          continue;
+        }
+        if (r.surface === 'ramp') {
+          // Concrete launch ramp with chevrons pointing the way.
+          g.fillStyle(0x8d9096);
+          g.fillRect(s.left - ROAD.shoulder, y, width + ROAD.shoulder * 2, strip);
+          if (band % 4 < 2) {
+            g.fillStyle(0xf2c230);
+            const cx = (s.left + s.right) / 2;
+            const off = (band % 4) * 6;
+            g.fillRect(cx - 30 - off, y, 14, strip / 2);
+            g.fillRect(cx + 16 + off, y, 14, strip / 2);
+          }
+          continue;
+        }
 
         g.fillStyle(onBridge ? COLORS.deck : band % 10 < 5 ? COLORS.road : COLORS.roadDark);
         g.fillRect(s.left, y, width, strip);
@@ -300,10 +350,29 @@ export class Road {
     }
   }
 
+  /** One strip of river: water with drifting ripples and sandy banks. */
+  private drawRiverStrip(g: Phaser.GameObjects.Graphics, s: Span, w: number, y: number, band: number, bank: number): void {
+    const width = s.right - s.left;
+    g.fillStyle(Math.floor(w / 56) % 2 === 0 ? COLORS.water : COLORS.waterDark);
+    g.fillRect(s.left, y, width, ROAD.stripHeight);
+    const h = hash(band);
+    if (h % 3 === 0) {
+      g.fillStyle(COLORS.waterLight);
+      g.fillRect(s.left + 6 + (h % Math.max(1, width - 30)), y + 3, 10 + (h % 14), 2);
+    }
+    // Banks: sand with a darker wet edge.
+    g.fillStyle(bank);
+    g.fillRect(s.left - 14, y, 14, ROAD.stripHeight);
+    g.fillRect(s.right, y, 14, ROAD.stripHeight);
+    g.fillStyle(0x6a5a3a);
+    g.fillRect(s.left - 3, y, 3, ROAD.stripHeight);
+    g.fillRect(s.right, y, 3, ROAD.stripHeight);
+  }
+
   /** Current piece info for the debug overlay. */
   describe(w: number): string {
     const r = this.sample(w, this.scratch);
-    return `${r.kind} ${(r.t * 100).toFixed(0)}%${r.count > 1 ? ' split' : ''}${r.water ? ' water' : ''}`;
+    return `${r.kind} ${(r.t * 100).toFixed(0)}%${r.count > 1 ? ' split' : ''}${r.water ? ' water' : ''}${r.surface !== 'road' ? ' ' + r.surface : ''}`;
   }
 
   destroy(): void {

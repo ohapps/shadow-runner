@@ -46,6 +46,7 @@ export class Traffic {
   private civTimer = 1;
   private truckTimer: number = TRAFFIC.supplyFirst;
   private enemyTimer = 0;
+  private wakeTick = 0;
   private grace = 0;
   private arrows: Phaser.GameObjects.Image[] = [];
   private sample = newSample();
@@ -378,7 +379,7 @@ export class Traffic {
         continue;
       }
       const hit = this.objects.hitTest(v.x, v.w, v.hw - 2, v.hh - 4);
-      if (hit === 'barrier') this.wreck(v, distance, now, 'barrier');
+      if (hit === 'barrier' || hit === 'mine') this.wreck(v, distance, now, 'barrier');
       else if (hit === 'oil') v.skid(now);
       else if (hit === 'slick') {
         // The player's own oil: whatever happens next is on them.
@@ -405,8 +406,15 @@ export class Traffic {
 
   private bombHit(x: number, w: number, r: number, player: PlayerCar, pw: number, distance: number): void {
     const y = Road.screenAt(w, distance);
-    this.fx.explosion(x, y, 0.9);
-    this.fx.scorch(x, y);
+    const ground = this.road.sample(w, this.sample);
+    if (ground.surface === 'water' || ground.water) {
+      // Bombs into the river throw up spray rather than leaving a burn mark.
+      this.fx.explosion(x, y, 0.6);
+      this.fx.splash(x, y, 1.4);
+    } else {
+      this.fx.explosion(x, y, 0.9);
+      this.fx.scorch(x, y);
+    }
     if (this.ctx.playerActive && Math.hypot(x - player.x, (w - pw) * 0.8) < r + PLAYER_HW) {
       this.events.playerHit('bomb');
     }
@@ -501,6 +509,8 @@ export class Traffic {
         v.rampOpen = v.w > pw && v.w - pw < 340 && Math.abs(v.x - this.player.x) < 90;
       }
       v.render(distance, now);
+      if (v.onWater !== v.wasOnWater && y > -40 && y < GAME_HEIGHT + 40) this.fx.splash(v.x, y - (v.onWater ? v.hh : -v.hh), 0.6);
+      if (v.onWater && (this.wakeTick + i) % 3 === 0) this.fx.wake(v.x + (Math.random() - 0.5) * 10, y + v.hh);
 
       // Warn about enemies closing in from below the screen.
       if (v.hostile && !v.leaving && y > GAME_HEIGHT - 10) {
@@ -510,6 +520,7 @@ export class Traffic {
       }
     }
     for (let i = arrowIdx; i < this.arrows.length; i++) this.arrows[i].setVisible(false);
+    this.wakeTick++;
   }
 
   /** Player just crashed: enemies back off, shots are cancelled. */

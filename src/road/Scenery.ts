@@ -1,14 +1,13 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH, ROAD } from '../config';
 import { Road } from './Road';
+import { zoneAt } from './zones';
 
 interface Prop {
   sprite: Phaser.GameObjects.Image;
   world: number;
 }
 
-const KINDS = ['tree', 'tree', 'tree', 'bush', 'bush', 'rock'];
-const MEDIAN_KINDS = ['bush', 'bush', 'tree', 'rock'];
 
 /**
  * Roadside decoration (trees, bushes, rocks) spawned ahead of the camera on
@@ -80,12 +79,20 @@ export class Scenery {
     }
 
     const [min, max, isMedian] = chosen;
-    const key = this.rng.pick(isMedian ? MEDIAN_KINDS : KINDS);
+    const zone = zoneAt(world);
+    let key = this.rng.pick(isMedian ? zone.medianProps : zone.props);
+    let x = this.rng.realInRange(min, max);
+    // Reeds line river banks (not in the snow).
+    if (r.surface === 'water' && zone.grip > 0.7 && this.rng.frac() < 0.45) {
+      key = 'reeds';
+      const nearMax = min < 20 || (isMedian && this.rng.frac() < 0.5);
+      x = nearMax ? max - this.rng.realInRange(0, 10) : min + this.rng.realInRange(0, 10);
+    }
     const sprite = this.pool.pop() ?? this.scene.add.image(0, 0, key).setDepth(DEPTH.scenery);
     sprite
       .setTexture(key)
       .setVisible(true)
-      .setPosition(this.rng.realInRange(min, max), 0)
+      .setPosition(x, 0)
       .setAngle(this.rng.between(0, 3) * 90)
       .setScale(isMedian ? this.rng.realInRange(0.7, 0.95) : this.rng.realInRange(0.8, 1.25));
     this.props.push({ sprite, world });

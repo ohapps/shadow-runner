@@ -113,6 +113,12 @@ export class Projectiles {
     this.bombs = [];
   }
 
+  /** Screen positions of glowing things (bullets, bomb target rings) for night lighting. */
+  forEachLight(cb: (x: number, y: number, radius: number) => void): void {
+    for (const b of this.bullets) cb(b.sprite.x, b.sprite.y, 16);
+    for (const b of this.bombs) cb(b.ring.x, b.ring.y, 44);
+  }
+
   get bulletCount(): number {
     return this.bullets.length;
   }

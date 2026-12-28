@@ -16,6 +16,10 @@ export class PlayerCar {
   readonly sprite: Phaser.GameObjects.Image;
   speed: number = PLAYER.cruiseSpeed;
   status: PlayerStatus = 'driving';
+  /** Tyre (or hull) grip set each frame from the terrain: 1 normal, lower slides. */
+  grip = 1;
+  /** Currently a boat (on river water). */
+  boat = false;
 
   private vx = 0;
   /** Sideways shove from collisions; decays independently of steering. */
@@ -72,7 +76,13 @@ export class PlayerCar {
     // While skidding on oil, steering barely responds and the car slides sideways.
     const steer = skidding ? input.steer * 0.25 + this.skidDir * 0.6 : input.steer;
     const targetVx = steer * PLAYER.lateralSpeed * steerAuthority;
-    const rate = skidding ? PLAYER.lateralAccel * 0.5 : input.steer !== 0 ? PLAYER.lateralAccel : PLAYER.lateralFriction;
+    // Low grip (ice, water) makes the car slower to respond and slow to stop sliding.
+    const g = this.grip;
+    const rate = skidding
+      ? PLAYER.lateralAccel * 0.5
+      : input.steer !== 0
+        ? PLAYER.lateralAccel * (0.45 + 0.55 * g)
+        : PLAYER.lateralFriction * g * g;
     const dv = targetVx - this.vx;
     this.vx += Phaser.Math.Clamp(dv, -rate * dt, rate * dt);
 
@@ -98,6 +108,14 @@ export class PlayerCar {
 
     // Blink while invulnerable.
     s.setAlpha(this.scene.time.now < this.invulnUntil ? (Math.floor(this.scene.time.now / 90) % 2 ? 0.35 : 1) : 1);
+  }
+
+  /** Switch between car and boat form. Returns true if it changed. */
+  setBoat(on: boolean): boolean {
+    if (on === this.boat) return false;
+    this.boat = on;
+    this.sprite.setTexture(on ? 'player-boat' : 'player-car');
+    return true;
   }
 
   get skidding(): boolean {
@@ -137,6 +155,7 @@ export class PlayerCar {
     this.skidUntil = 0;
     this.skidSpin = 0;
     this.sprite.setPosition(x, PLAYER_ANCHOR_Y).setRotation(0).setVisible(true).setAlpha(1);
+    this.setBoat(false);
     this.invulnUntil = this.scene.time.now + PLAYER.invulnTime;
   }
 

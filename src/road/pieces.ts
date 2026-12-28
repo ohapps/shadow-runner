@@ -8,9 +8,9 @@ import { GAME_WIDTH, ROAD } from '../config';
  * roadside objects (signs, barriers, oil) the piece wants.
  */
 
-export type PieceKind = 'straight' | 'curve' | 'narrows' | 'fork' | 'bridge' | 'construction';
+export type PieceKind = 'straight' | 'curve' | 'narrows' | 'fork' | 'bridge' | 'construction' | 'river';
 
-export const PIECE_KINDS: PieceKind[] = ['straight', 'curve', 'narrows', 'fork', 'bridge', 'construction'];
+export const PIECE_KINDS: PieceKind[] = ['straight', 'curve', 'narrows', 'fork', 'bridge', 'construction', 'river'];
 
 export interface RoadState {
   center: number;
@@ -23,9 +23,19 @@ export interface Piece {
   length: number;
   from: RoadState;
   to: RoadState;
+  /** River only: meander shape and whether it has an island. */
+  river?: { half: number; amp: number; phase: number; period: number; island: boolean };
 }
 
-export type RoadObjectKind = 'sign-narrows' | 'sign-fork' | 'sign-bridge' | 'sign-work' | 'barrier' | 'oil';
+export type RoadObjectKind =
+  | 'sign-narrows'
+  | 'sign-fork'
+  | 'sign-bridge'
+  | 'sign-work'
+  | 'sign-river'
+  | 'barrier'
+  | 'oil'
+  | 'mine';
 
 /**
  * Something placed on or beside the road at world coordinate `w`.
@@ -46,6 +56,8 @@ interface PieceDef {
   /** Is this a "feature" piece that shouldn't follow another feature? */
   special: boolean;
   sign?: RoadObjectKind;
+  /** Not generated before this world distance. */
+  minStart?: number;
 }
 
 export const PIECE_DEFS: Record<PieceKind, PieceDef> = {
@@ -55,6 +67,7 @@ export const PIECE_DEFS: Record<PieceKind, PieceDef> = {
   fork: { length: [1300, 1900], weight: (d) => 0.8 + 1.0 * d, special: true, sign: 'sign-fork' },
   bridge: { length: [1100, 1600], weight: (d) => 0.5 + 0.7 * d, special: true, sign: 'sign-bridge' },
   construction: { length: [1100, 1400], weight: (d) => 0.3 + 1.2 * d, special: true, sign: 'sign-work' },
+  river: { length: [3600, 5200], weight: (d) => 0.35 + 0.6 * d, special: true, sign: 'sign-river', minStart: 7000 },
 };
 
 /** Shape constants for feature pieces. */
@@ -69,6 +82,13 @@ export const SHAPE = {
   /** Water starts this far into a bridge piece and ends this far before its end. */
   bridgeBank: 300,
   shoreWidth: 26,
+  /** River: road narrows to the dock, then a concrete launch ramp, then water. */
+  dockHalf: 96,
+  launch: 110,
+  riverHalf: [150, 182] as [number, number],
+  /** World length over which the river widens from the dock. */
+  riverOpen: 320,
+  islandHalf: 40,
 } as const;
 
 /** Pick the next piece kind. */
@@ -76,13 +96,15 @@ export function chooseKind(
   rng: Phaser.Math.RandomDataGenerator,
   difficulty: number,
   previous: PieceKind | null,
+  start = Infinity,
 ): PieceKind {
   const prevSpecial = previous ? PIECE_DEFS[previous].special : true;
   let total = 0;
   const weights = PIECE_KINDS.map((k) => {
     const def = PIECE_DEFS[k];
     // Never two features in a row: give the player a breather.
-    const w = def.special && prevSpecial ? 0 : Math.max(0, def.weight(difficulty));
+    const blocked = (def.special && prevSpecial) || start < (def.minStart ?? 0);
+    const w = blocked ? 0 : Math.max(0, def.weight(difficulty));
     total += w;
     return w;
   });
@@ -133,6 +155,27 @@ export function buildPiece(
   }
   to.center = Phaser.Math.Clamp(to.center, ...allowedCenterRange(to.halfWidth));
 
+  let river: Piece['river'];
+  if (kind === 'river') {
+    river = {
+      half: rng.between(SHAPE.riverHalf[0], SHAPE.riverHalf[1]),
+      amp: rng.between(10, 30),
+      phase: rng.frac() * Math.PI * 2,
+      period: rng.between(500, 800),
+      island: length > 4200 && rng.frac() < 0.6,
+    };
+    // Floating mines out on the water (more as difficulty rises), kept off any island.
+    const water0 = start + SHAPE.ramp + SHAPE.launch + SHAPE.riverOpen + 250;
+    const water1 = start + length - SHAPE.ramp - SHAPE.launch - SHAPE.riverOpen - 250;
+    const n = Math.round(3 + 6 * difficulty);
+    for (let i = 0; i < n; i++) {
+      const w = water0 + ((i + rng.realInRange(0.2, 0.8)) / n) * (water1 - water0);
+      let frac = rng.realInRange(0.12, 0.88);
+      if (river.island && frac > 0.36 && frac < 0.64) frac = frac < 0.5 ? 0.25 : 0.75;
+      out.push({ kind: 'mine', w, frac });
+    }
+  }
+
   // Warning sign ahead of features.
   if (def.sign) {
     out.push({ kind: def.sign, w: start - 140, side: rng.frac() < 0.5 ? 'left' : 'right' });
@@ -158,7 +201,7 @@ export function buildPiece(
     }
   }
 
-  return { kind, start, length, from, to };
+  return { kind, start, length, from, to, river };
 }
 
 function addClosure(out: RoadObjectSpec[], w0: number, rows: number, gap: number, side: 'left' | 'right'): void {

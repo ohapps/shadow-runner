@@ -184,6 +184,7 @@ export class Weapons {
             if (done) break;
           }
         }
+        if (!done) done = this.objects.shootMine(b.x, b.w);
       }
       if (done) {
         b.sprite.setVisible(false);
