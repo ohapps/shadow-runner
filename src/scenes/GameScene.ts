@@ -197,6 +197,8 @@ export class GameScene extends Phaser.Scene {
 
   private onDestroyed(info: { hostile: boolean; blamed: boolean; score: number; label: string; x: number; y: number }): void {
     if (info.hostile) {
+      // Enemies wrecking themselves (or each other) earn nothing.
+      if (!info.blamed) return;
       this.takedowns++;
       this.score += info.score;
       this.fx.popup(info.x, info.y - 20, `${info.label} +${info.score}`, COLORS.uiAccent);

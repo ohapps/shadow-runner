@@ -63,6 +63,8 @@ export class Projectiles {
   update(dt: number, distance: number, now: number, hooks: ProjectileHooks): void {
     this.updating = true;
     for (let i = this.bullets.length - 1; i >= 0; i--) {
+      // A hit earlier this frame took the player down: stop resolving shots.
+      if (this.clearRequested) break;
       const b = this.bullets[i];
       b.w += b.speed * dt;
       const y = Road.screenAt(b.w, distance);
@@ -73,6 +75,7 @@ export class Projectiles {
     }
 
     for (let i = this.bombs.length - 1; i >= 0; i--) {
+      if (this.clearRequested) break;
       const b = this.bombs[i];
       b.t += dt;
       const k = Math.min(1, b.t / BOMB_FALL_TIME);

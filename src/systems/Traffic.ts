@@ -44,6 +44,8 @@ export class Traffic {
   private arrows: Phaser.GameObjects.Image[] = [];
   private sample = newSample();
   private ctx: VehicleContext;
+  /** Checked live in wreck(): a wreck can only be blamed on a player who is still driving. */
+  private player: PlayerCar | null = null;
 
   constructor(scene: Phaser.Scene, road: Road, objects: RoadObjects, fx: Effects, events: TrafficEvents) {
     this.scene = scene;
@@ -118,7 +120,8 @@ export class Traffic {
     }
 
     this.vehicleCollisions(now);
-    if (ctx.playerActive) this.playerCollisions(player, playerW, now);
+    this.player = player;
+    if (driving) this.playerCollisions(player, playerW, now, !ctx.playerActive);
     this.hazardsAndRoad(distance, now);
 
     this.projectiles.update(dt, distance, now, {
@@ -270,16 +273,29 @@ export class Traffic {
     }
   }
 
-  private playerCollisions(player: PlayerCar, pw: number, now: number): void {
+  /**
+   * Resolve player/vehicle overlaps. While the player is invulnerable
+   * (`ghost`), overlaps are still separated every frame so nothing can sit on
+   * top of the car, but only the vehicle moves: no shoves, damage or blame.
+   */
+  private playerCollisions(player: PlayerCar, pw: number, now: number, ghost: boolean): void {
     const pvx = player.lateralVelocity;
     for (const v of this.vehicles) {
-      if (!v.alive || v.contactCooldown > 0) continue;
+      if (!v.alive) continue;
       const dx = v.x - player.x;
       const dw = v.w - pw;
-      const reach = v.bladeReach;
+      const reach = ghost ? 0 : v.bladeReach;
       const ox = v.hw + PLAYER_HW + reach - Math.abs(dx);
       const ow = v.hh + PLAYER_HH - Math.abs(dw);
       if (ox <= 0 || ow <= 0) continue;
+
+      if (ghost) {
+        if (ox < ow) v.x += (Math.sign(dx) || 1) * ox;
+        else if (dw > 0) v.w += ow;
+        else v.w -= ow;
+        continue;
+      }
+      if (v.contactCooldown > 0) continue;
 
       v.lastPlayerContact = now;
       v.contactCooldown = 0.12;
@@ -309,8 +325,9 @@ export class Traffic {
         // Player rear-ends the vehicle: it gets shoved forward, player loses speed.
         v.w += ow;
         const before = player.speed;
+        const vehicleBefore = v.speed;
         v.speed = Math.max(v.speed, before) + 40 * (PLAYER_MASS / mv);
-        player.knock((Math.random() - 0.5) * 120, -Math.max(0, before - v.speed) * 0.5 - 50);
+        player.knock((Math.random() - 0.5) * 120, -Math.max(0, before - vehicleBefore) * 0.5 - 50);
         this.events.bump(0.4);
       } else {
         // Hit from behind: the vehicle is bounced back, player gets a push.
@@ -365,11 +382,16 @@ export class Traffic {
     }
   }
 
-  private wreck(v: Vehicle, distance: number, now: number, _cause: 'offroad' | 'barrier' | 'bullet' | 'bomb'): void {
+  private wreck(v: Vehicle, distance: number, now: number, cause: 'offroad' | 'barrier' | 'bullet' | 'bomb'): void {
     if (!v.alive) return;
     const y = Road.screenAt(v.w, distance);
     this.fx.explosion(v.x, y, v.def.mass > 2 ? 1.1 : 0.75);
-    const blamed = now - v.lastPlayerContact < TRAFFIC.blameWindow;
+    // Only shoves the player made count (enemy bullets and bombs are never the
+    // player's doing), and nothing counts once the player is off the road.
+    const blamed =
+      this.player?.status === 'driving' &&
+      (cause === 'offroad' || cause === 'barrier') &&
+      now - v.lastPlayerContact < TRAFFIC.blameWindow;
     this.events.destroyed({ hostile: v.hostile, blamed, score: v.def.score, label: v.def.label, x: v.x, y });
     v.destroy();
   }

@@ -173,7 +173,10 @@ export class Vehicle {
 
   /** Called by Traffic when this vehicle's attack connected (or missed). */
   attackLanded(): void {
-    if (this.state === 'attack') this.setState('recover');
+    if (this.state === 'attack') {
+      this.attacks++;
+      this.setState('recover');
+    }
   }
 
   /** Give up and drive away. */
