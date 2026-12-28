@@ -20,6 +20,9 @@ export interface InputState {
   confirmPressed: boolean;
   backPressed: boolean;
   debugPressed: boolean;
+  /** Menu navigation pulses (edge + auto-repeat). Arrows / D-pad / stick. */
+  navX: -1 | 0 | 1;
+  navY: -1 | 0 | 1;
 }
 
 /**
@@ -79,6 +82,8 @@ export class InputManager {
     confirmPressed: false,
     backPressed: false,
     debugPressed: false,
+    navX: 0,
+    navY: 0,
   };
 
   /** The device that most recently produced input; drives on-screen prompts. */
@@ -89,6 +94,10 @@ export class InputManager {
   private triggerFire = false;
   private triggerSpecial = false;
   private prevPadButtons: boolean[] = [];
+  /** First pad poll only records state, so a button held over from the
+   *  previous scene doesn't register as a fresh press. */
+  private padPrimed = false;
+  private navHeld = { x: 0, y: 0, next: 0 };
   private onDisconnect?: () => void;
 
   constructor(scene: Phaser.Scene) {
@@ -233,8 +242,14 @@ export class InputManager {
         padSpecial ||
         pad.buttons.some((b) => b.pressed);
 
+      if (!this.padPrimed) {
+        // Swallow edges on the first poll (see padPrimed).
+        padFirePressed = padSpecialPressed = padSwitch = padPause = padConfirm = padBack = padDebug = false;
+        this.padPrimed = true;
+      }
       this.prevPadButtons = pad.buttons.map((b) => b.pressed);
     } else {
+      this.padPrimed = false;
       this.prevPadButtons = [];
       this.triggerFire = false;
       this.triggerSpecial = false;
@@ -256,7 +271,39 @@ export class InputManager {
     s.confirmPressed = kbConfirm || padConfirm;
     s.backPressed = kbBack || padBack;
     s.debugPressed = kbDebug || padDebug;
+    this.updateNav(pad);
     return s;
+  }
+
+  /** Arrow keys / D-pad / stick → navX, navY pulses with key-repeat. */
+  private updateNav(pad: Phaser.Input.Gamepad.Gamepad | null): void {
+    const k = this.keys;
+    let x = (k.right.isDown ? 1 : 0) - (k.left.isDown ? 1 : 0);
+    let y = (k.down.isDown ? 1 : 0) - (k.up.isDown ? 1 : 0);
+    if (pad && this.padPrimed) {
+      const B = PadButton;
+      if (x === 0) x = (pad.isButtonDown(B.Right) ? 1 : 0) - (pad.isButtonDown(B.Left) ? 1 : 0);
+      if (y === 0) y = (pad.isButtonDown(B.Down) ? 1 : 0) - (pad.isButtonDown(B.Up) ? 1 : 0);
+      if (x === 0 && Math.abs(pad.leftStick.x) > 0.6) x = Math.sign(pad.leftStick.x);
+      if (y === 0 && Math.abs(pad.leftStick.y) > 0.6) y = Math.sign(pad.leftStick.y);
+    }
+    const now = this.scene.time.now;
+    const h = this.navHeld;
+    const s = this.state;
+    s.navX = 0;
+    s.navY = 0;
+    if (x !== h.x || y !== h.y) {
+      // Direction changed: fire immediately, then wait before repeating.
+      h.x = x;
+      h.y = y;
+      h.next = now + 380;
+      s.navX = x as -1 | 0 | 1;
+      s.navY = y as -1 | 0 | 1;
+    } else if ((x !== 0 || y !== 0) && now >= h.next) {
+      h.next = now + 110;
+      s.navX = x as -1 | 0 | 1;
+      s.navY = y as -1 | 0 | 1;
+    }
   }
 
   /**

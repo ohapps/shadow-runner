@@ -100,6 +100,14 @@ export class Weapons {
     return kind;
   }
 
+  /** Lose every special (a car was lost). Returns true if anything was carried. */
+  dropSpecials(): boolean {
+    const had = this.availableCount > 0;
+    for (const k of ORDER) this.ammo[k] = 0;
+    this.selected = null;
+    return had;
+  }
+
   /** Debug: fill every special. */
   fillAll(): void {
     for (const k of ORDER) this.ammo[k] = SPECIALS[k].ammo;

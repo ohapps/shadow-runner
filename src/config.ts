@@ -94,3 +94,21 @@ export const DEPTH = {
   fx: 40,
   overlay: 100,
 } as const;
+
+/** Game loop rules (Phase 5). */
+export const RULES = {
+  /** Seconds at the start where crashes cost nothing. */
+  freeRunTime: 60,
+  /** Reserve cars once the free run ends. */
+  startLives: 3,
+  maxLives: 6,
+  /** An extra car at every multiple of this score. */
+  extraLifeEvery: 10000,
+  /** ms between the final crash and the game-over screen. */
+  gameOverDelay: 2600,
+} as const;
+
+/** HUD speed: top speed (PLAYER.maxSpeed px/s) reads 200 MPH. */
+export const MPH_PER_SPEED = 200 / 640;
+/** World px → miles, consistent with the MPH readout. */
+export const MILES_PER_PX = MPH_PER_SPEED / 3600;

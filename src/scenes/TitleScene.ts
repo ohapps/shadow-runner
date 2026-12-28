@@ -2,6 +2,8 @@ import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH } from '../config';
 import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
+import { loadScores } from '../systems/HighScores';
+import { formatRow } from './GameOverScene';
 
 const FONT = '"Courier New", monospace';
 
@@ -47,6 +49,23 @@ export class TitleScene extends Phaser.Scene {
       })
       .setOrigin(0.5)
       .setDepth(60);
+
+    // Top five from the saved table.
+    const scores = loadScores().slice(0, 5);
+    this.add
+      .text(GAME_WIDTH / 2, 322, 'TOP AGENTS', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: COLORS.uiAccent })
+      .setOrigin(0.5)
+      .setDepth(60);
+    scores.forEach((e, i) => {
+      this.add
+        .text(GAME_WIDTH / 2, 342 + i * 18, formatRow(`${i + 1}`, e.name, e.score.toLocaleString('en-US'), e.miles.toFixed(1)), {
+          fontFamily: FONT,
+          fontSize: '13px',
+          color: i === 0 ? COLORS.ui : COLORS.uiDim,
+        })
+        .setOrigin(0.5)
+        .setDepth(60);
+    });
 
     this.prompt = this.add
       .text(GAME_WIDTH / 2, 470, '', { fontFamily: FONT, fontSize: '20px', color: COLORS.ui })

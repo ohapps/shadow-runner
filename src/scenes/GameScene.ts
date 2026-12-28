@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y, TRAFFIC } from '../config';
+import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, MILES_PER_PX, PLAYER, PLAYER_ANCHOR_Y, RULES, TRAFFIC } from '../config';
 import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
 import { Scenery } from '../road/Scenery';
@@ -32,12 +32,28 @@ export class GameScene extends Phaser.Scene {
   private crashes = 0;
   private takedowns = 0;
   private paused = false;
+  /** Seconds of free run left; crashes are free while > 0. */
+  private freeRun = 0;
+  /** Reserve cars (only used once the free run is over). */
+  private lives = 0;
+  private nextExtraLife = 0;
+  private gameOver = false;
+  private civiliansHit = 0;
 
   private pauseLayer!: Phaser.GameObjects.Container;
   private pauseHint!: Phaser.GameObjects.Text;
   private debugText!: Phaser.GameObjects.Text;
   private debugOn = false;
-  private hud: HudData = { score: 0, speed: 0, crashes: 0, takedowns: 0, special: '', specialHint: '' };
+  private hud: HudData = {
+    score: 0,
+    speed: 0,
+    crashes: 0,
+    takedowns: 0,
+    special: '',
+    specialHint: '',
+    freeRun: 0,
+    lives: 0,
+  };
 
   constructor() {
     super('Game');
@@ -49,6 +65,11 @@ export class GameScene extends Phaser.Scene {
     this.crashes = 0;
     this.takedowns = 0;
     this.paused = false;
+    this.freeRun = RULES.freeRunTime;
+    this.lives = RULES.startLives;
+    this.nextExtraLife = RULES.extraLifeEvery;
+    this.gameOver = false;
+    this.civiliansHit = 0;
 
     this.inputs = new InputManager(this);
     this.inputs.setDisconnectHandler(() => this.setPaused(true));
@@ -103,8 +124,8 @@ export class GameScene extends Phaser.Scene {
       [K.MINUS, 'drone'],
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
-    // Debug: T spawns a supply truck, Y fills every special weapon.
-    this.toolKeys = [K.T, K.Y].map((k) => this.input.keyboard!.addKey(k));
+    // Debug: T spawns a supply truck, Y fills every special weapon, U ends the free run.
+    this.toolKeys = [K.T, K.Y, K.U].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scene.stop('Hud'));
@@ -123,7 +144,7 @@ export class GameScene extends Phaser.Scene {
       this.debugOn = !this.debugOn;
       this.debugText.setVisible(this.debugOn);
     }
-    if (input.pausePressed) this.setPaused(!this.paused);
+    if (input.pausePressed && !this.gameOver) this.setPaused(!this.paused);
     if (this.debugOn) {
       this.debugKeys.forEach((key, i) => {
         if (Phaser.Input.Keyboard.JustDown(key)) this.road.forceNext(PIECE_KINDS[i]);
@@ -133,6 +154,7 @@ export class GameScene extends Phaser.Scene {
       }
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[0])) this.traffic.spawn('truck', this.distance);
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[1])) this.weapons.fillAll();
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[2]) && this.freeRun > 0) this.freeRun = 0.001;
     }
 
     if (this.paused) {
@@ -161,12 +183,23 @@ export class GameScene extends Phaser.Scene {
       // Score: distance covered, with a bonus for driving fast.
       const fast = this.player.speed / PLAYER.maxSpeed;
       this.score += dy * 0.05 * (1 + fast);
+
+      if (this.freeRun > 0) {
+        this.freeRun -= dt;
+        if (this.freeRun <= 0) {
+          this.freeRun = 0;
+          this.game.events.emit('hud-message', `FREE RUN OVER - ${this.lives} CARS LEFT`, '#ffd23f');
+        }
+      }
     }
+    this.checkExtraLife();
 
     this.hud.score = this.score;
     this.hud.speed = this.player.status === 'driving' ? this.player.speed : 0;
     this.hud.crashes = this.crashes;
     this.hud.takedowns = this.takedowns;
+    this.hud.freeRun = this.freeRun;
+    this.hud.lives = this.lives;
     this.hud.special = this.weapons.specialText;
     this.hud.specialHint =
       this.weapons.availableCount > 1
@@ -210,11 +243,48 @@ export class GameScene extends Phaser.Scene {
     this.traffic.onPlayerCrash();
     this.weapons.clear();
 
+    if (this.freeRun <= 0) {
+      // A car is lost: specials go down with it.
+      if (this.lives <= 0) {
+        this.endGame();
+        return;
+      }
+      this.lives--;
+      const lostSpecials = this.weapons.dropSpecials();
+      const left = this.lives === 0 ? 'LAST CAR' : `${this.lives} CAR${this.lives === 1 ? '' : 'S'} LEFT`;
+      this.game.events.emit('hud-message', lostSpecials ? `${left} - SPECIALS LOST` : left, '#ff8a5a');
+    }
+
     this.time.delayedCall(PLAYER.respawnDelay, () => {
       const w = Road.worldAt(PLAYER_ANCHOR_Y, this.distance);
       this.objects.clearNear(w, 100, 700);
       this.traffic.clearForRespawn(this.distance);
       p.respawn(this.road.safeX(p.x, w));
+    });
+  }
+
+  private checkExtraLife(): void {
+    if (this.gameOver) return;
+    while (this.score >= this.nextExtraLife) {
+      this.nextExtraLife += RULES.extraLifeEvery;
+      if (this.lives < RULES.maxLives) {
+        this.lives++;
+        this.game.events.emit('hud-message', 'EXTRA CAR!', '#3fff8a');
+        this.inputs.rumble(250, 0.3, 0.7);
+      }
+    }
+  }
+
+  private endGame(): void {
+    this.gameOver = true;
+    this.game.events.emit('hud-message', 'MISSION FAILED', '#ff5a3c', RULES.gameOverDelay);
+    this.time.delayedCall(RULES.gameOverDelay, () => {
+      this.scene.start('GameOver', {
+        score: Math.floor(this.score),
+        miles: this.distance * MILES_PER_PX,
+        takedowns: this.takedowns,
+        civilians: this.civiliansHit,
+      });
     });
   }
 
@@ -226,6 +296,7 @@ export class GameScene extends Phaser.Scene {
       this.score += info.score;
       this.fx.popup(info.x, info.y - 20, `${info.label} +${info.score}`, COLORS.uiAccent);
     } else if (info.blamed) {
+      this.civiliansHit++;
       this.score = Math.max(0, this.score - TRAFFIC.civilianPenalty);
       this.fx.popup(info.x, info.y - 20, `CIVILIAN -${TRAFFIC.civilianPenalty}`, '#ff5a4a');
     }
@@ -239,7 +310,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onBlur(): void {
-    this.setPaused(true);
+    if (!this.gameOver) this.setPaused(true);
   }
 
   private buildPauseLayer(): void {
@@ -270,7 +341,7 @@ export class GameScene extends Phaser.Scene {
         `fps     ${this.game.loop.actualFps.toFixed(0)}`,
         `dist    ${this.distance.toFixed(0)}`,
         `speed   ${p.speed.toFixed(0)}  vx ${p.lateralVelocity.toFixed(0)}`,
-        `status  ${p.status}${p.invulnerable ? ' (inv)' : ''}`,
+        `status  ${p.status}${p.invulnerable ? ' (inv)' : ''}  lives ${this.lives}  free ${this.freeRun.toFixed(1)}  next+ ${this.nextExtraLife}`,
         `piece   ${this.road.describe(w)}`,
         `road    ${r.outerLeft.toFixed(0)}..${r.outerRight.toFixed(0)}  diff ${Road.difficultyAt(w).toFixed(2)}`,
         `input   ${this.inputs.lastDevice}`,
@@ -279,7 +350,7 @@ export class GameScene extends Phaser.Scene {
         `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
         `weapons ${this.weapons.debugText}`,
-        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo`,
+        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U end free run`,
       ].join('\n'),
     );
   }
