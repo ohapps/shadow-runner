@@ -7,6 +7,8 @@ export class Effects {
   private fire: Phaser.GameObjects.Particles.ParticleEmitter;
   private smoke: Phaser.GameObjects.Particles.ParticleEmitter;
   private debris: Phaser.GameObjects.Particles.ParticleEmitter;
+  private popups: Array<{ text: Phaser.GameObjects.Text; life: number }> = [];
+  private scorches: Phaser.GameObjects.Image[] = [];
 
   constructor(scene: Phaser.Scene) {
     this.scene = scene;
@@ -50,12 +52,55 @@ export class Effects {
     this.scene.cameras.main.shake(260 * size, 0.012 * size);
   }
 
-  /** Scroll all live particles down with the world so they stay put on the ground. */
-  scroll(dy: number): void {
+  /** Floating score text that drifts up and fades. */
+  popup(x: number, y: number, text: string, color: string): void {
+    const t = this.scene.add
+      .text(Phaser.Math.Clamp(x, 50, this.scene.scale.width - 50), y, text, {
+        fontFamily: '"Courier New", monospace',
+        fontSize: '15px',
+        fontStyle: 'bold',
+        color,
+        stroke: '#000000',
+        strokeThickness: 3,
+      })
+      .setOrigin(0.5)
+      .setDepth(DEPTH.fx + 5);
+    this.popups.push({ text: t, life: 1.3 });
+  }
+
+  /** Burn mark left on the road by a bomb. */
+  scorch(x: number, y: number): void {
+    const s = this.scene.add.image(x, y, 'spark').setTint(0x000000).setAlpha(0.55).setScale(3.2, 2.4).setDepth(1.5);
+    this.scorches.push(s);
+  }
+
+  /**
+   * Scroll world-anchored effects down by `dy` (the world moved) and age
+   * popups by `dt` seconds.
+   */
+  scroll(dy: number, dt = 0): void {
     for (const em of [this.fire, this.smoke, this.debris]) {
       em.forEachAlive((p) => {
         p.y += dy;
       }, this);
+    }
+    for (let i = this.popups.length - 1; i >= 0; i--) {
+      const p = this.popups[i];
+      p.life -= dt;
+      p.text.y += dy - 40 * dt;
+      p.text.setAlpha(Math.min(1, p.life / 0.4));
+      if (p.life <= 0) {
+        p.text.destroy();
+        this.popups.splice(i, 1);
+      }
+    }
+    for (let i = this.scorches.length - 1; i >= 0; i--) {
+      const s = this.scorches[i];
+      s.y += dy;
+      if (s.y > this.scene.scale.height + 40) {
+        s.destroy();
+        this.scorches.splice(i, 1);
+      }
     }
   }
 }

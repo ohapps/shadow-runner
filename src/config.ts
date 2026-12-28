@@ -34,6 +34,22 @@ export const ROAD = {
   straightStart: 900,
 } as const;
 
+/** Traffic & enemy tuning (Phase 3). */
+export const TRAFFIC = {
+  /** No traffic at all before this world distance. */
+  civilianStart: 600,
+  enemyStart: 2600,
+  civilianInterval: [1.6, 3.2], // seconds between civilian spawns
+  enemyInterval: [7, 11], // seconds between enemy spawns at difficulty 0
+  enemyIntervalHard: [3, 6], // ...and at difficulty 1
+  maxCivilians: 5,
+  /** Quiet period after a respawn before enemies may spawn again. */
+  respawnGrace: 3.5,
+  civilianPenalty: 500,
+  /** A wreck within this many ms of touching the player counts as the player's doing. */
+  blameWindow: 2500,
+} as const;
+
 export const COLORS = {
   grass: 0x1f4a2a,
   grassDark: 0x1a3f24,

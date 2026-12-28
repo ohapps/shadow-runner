@@ -30,7 +30,7 @@ export interface RoadSample {
   t: number;
 }
 
-function newSample(): RoadSample {
+export function newSample(): RoadSample {
   return {
     count: 1,
     spans: [

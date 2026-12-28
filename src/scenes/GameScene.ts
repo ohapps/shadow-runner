@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y } from '../config';
+import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y, TRAFFIC } from '../config';
 import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
 import { Scenery } from '../road/Scenery';
@@ -7,6 +7,7 @@ import { RoadObjects } from '../road/RoadObjects';
 import { PIECE_KINDS } from '../road/pieces';
 import { PlayerCar } from '../entities/PlayerCar';
 import { Effects } from '../systems/Effects';
+import { Traffic, type SpawnKind } from '../systems/Traffic';
 import type { HudData } from './HudScene';
 
 const FONT = '"Courier New", monospace';
@@ -19,18 +20,21 @@ export class GameScene extends Phaser.Scene {
   private debugKeys: Phaser.Input.Keyboard.Key[] = [];
   private player!: PlayerCar;
   private fx!: Effects;
+  private traffic!: Traffic;
+  private spawnKeys: Array<[Phaser.Input.Keyboard.Key, SpawnKind]> = [];
 
   /** World coordinate at the player's anchor line. */
   private distance = 0;
   private score = 0;
   private crashes = 0;
+  private takedowns = 0;
   private paused = false;
 
   private pauseLayer!: Phaser.GameObjects.Container;
   private pauseHint!: Phaser.GameObjects.Text;
   private debugText!: Phaser.GameObjects.Text;
   private debugOn = false;
-  private hud: HudData = { score: 0, speed: 0, crashes: 0 };
+  private hud: HudData = { score: 0, speed: 0, crashes: 0, takedowns: 0 };
 
   constructor() {
     super('Game');
@@ -40,6 +44,7 @@ export class GameScene extends Phaser.Scene {
     this.distance = 0;
     this.score = 0;
     this.crashes = 0;
+    this.takedowns = 0;
     this.paused = false;
 
     this.inputs = new InputManager(this);
@@ -51,6 +56,16 @@ export class GameScene extends Phaser.Scene {
     this.objects = new RoadObjects(this, this.road);
     this.player = new PlayerCar(this, GAME_WIDTH / 2);
     this.fx = new Effects(this);
+    this.traffic = new Traffic(this, this.road, this.objects, this.fx, {
+      playerHit: () => {
+        if (this.player.status === 'driving' && !this.player.invulnerable) this.crashPlayer();
+      },
+      destroyed: (info) => this.onDestroyed(info),
+      bump: (k) => {
+        this.inputs.rumble(120 + 160 * k, 0.25 + 0.5 * k, 0.4 + 0.4 * k);
+        if (k > 0.5) this.cameras.main.shake(120, 0.004 * k);
+      },
+    });
 
     this.buildPauseLayer();
     this.debugText = this.add
@@ -67,6 +82,15 @@ export class GameScene extends Phaser.Scene {
     // Debug: number keys 1-6 queue a specific road piece (only while the overlay is on).
     const K = Phaser.Input.Keyboard.KeyCodes;
     this.debugKeys = [K.ONE, K.TWO, K.THREE, K.FOUR, K.FIVE, K.SIX].map((k) => this.input.keyboard!.addKey(k));
+    // Debug: 7-0 and minus spawn traffic / enemies.
+    const spawnMap: Array<[number, SpawnKind]> = [
+      [K.SEVEN, 'civilian'],
+      [K.EIGHT, 'rammer'],
+      [K.NINE, 'spiker'],
+      [K.ZERO, 'gunner'],
+      [K.MINUS, 'drone'],
+    ];
+    this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scene.stop('Hud'));
@@ -90,6 +114,9 @@ export class GameScene extends Phaser.Scene {
       this.debugKeys.forEach((key, i) => {
         if (Phaser.Input.Keyboard.JustDown(key)) this.road.forceNext(PIECE_KINDS[i]);
       });
+      for (const [key, kind] of this.spawnKeys) {
+        if (Phaser.Input.Keyboard.JustDown(key)) this.traffic.spawn(kind, this.distance);
+      }
     }
 
     if (this.paused) {
@@ -102,12 +129,13 @@ export class GameScene extends Phaser.Scene {
 
     const dy = this.player.status === 'driving' ? this.player.speed * dt : PLAYER.cruiseSpeed * 0.25 * dt;
     this.distance += dy;
-    this.fx.scroll(dy);
+    this.fx.scroll(dy, dt);
 
     this.road.update(this.distance);
     this.road.draw(this.distance);
     this.scenery.update(this.distance);
     this.objects.update(this.distance);
+    this.traffic.update(dt, this.distance, this.player);
 
     this.checkRoadEdge();
     this.checkHazards();
@@ -121,6 +149,7 @@ export class GameScene extends Phaser.Scene {
     this.hud.score = this.score;
     this.hud.speed = this.player.status === 'driving' ? this.player.speed : 0;
     this.hud.crashes = this.crashes;
+    this.hud.takedowns = this.takedowns;
     this.game.events.emit('hud', this.hud);
 
     this.updateDebug();
@@ -156,12 +185,25 @@ export class GameScene extends Phaser.Scene {
     this.inputs.rumble(450, 1, 0.7);
     p.crash();
     this.crashes++;
+    this.traffic.onPlayerCrash();
 
     this.time.delayedCall(PLAYER.respawnDelay, () => {
       const w = Road.worldAt(PLAYER_ANCHOR_Y, this.distance);
       this.objects.clearNear(w, 100, 700);
+      this.traffic.clearForRespawn(this.distance);
       p.respawn(this.road.safeX(p.x, w));
     });
+  }
+
+  private onDestroyed(info: { hostile: boolean; blamed: boolean; score: number; label: string; x: number; y: number }): void {
+    if (info.hostile) {
+      this.takedowns++;
+      this.score += info.score;
+      this.fx.popup(info.x, info.y - 20, `${info.label} +${info.score}`, COLORS.uiAccent);
+    } else if (info.blamed) {
+      this.score = Math.max(0, this.score - TRAFFIC.civilianPenalty);
+      this.fx.popup(info.x, info.y - 20, `CIVILIAN -${TRAFFIC.civilianPenalty}`, '#ff5a4a');
+    }
   }
 
   private setPaused(value: boolean): void {
@@ -209,7 +251,9 @@ export class GameScene extends Phaser.Scene {
         `input   ${this.inputs.lastDevice}`,
         `steer   ${s.steer.toFixed(2)}  gas ${s.throttle.toFixed(2)}  brk ${s.brake.toFixed(2)}`,
         `pad     ${pad ? pad.id.slice(0, 30) : 'none'}`,
+        `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
+        `keys 7-0,- spawn: civ ram thr vip drone`,
       ].join('\n'),
     );
   }

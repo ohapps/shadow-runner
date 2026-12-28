@@ -7,6 +7,7 @@ export interface HudData {
   score: number;
   speed: number;
   crashes: number;
+  takedowns: number;
 }
 
 /**
@@ -51,6 +52,9 @@ export class HudScene extends Phaser.Scene {
     this.speedText.setText(`${kmh.toString().padStart(3, '0')} KM/H`);
     this.speedBar.width = 120 * (d.speed / PLAYER.maxSpeed);
     this.speedBar.fillColor = d.speed > PLAYER.maxSpeed * 0.85 ? 0xff5a3c : 0x3fe0ff;
-    this.crashText.setText(d.crashes > 0 ? `CRASHES ${d.crashes}` : '');
+    const parts: string[] = [];
+    if (d.takedowns > 0) parts.push(`TAKEDOWNS ${d.takedowns}`);
+    if (d.crashes > 0) parts.push(`CRASHES ${d.crashes}`);
+    this.crashText.setText(parts.join('   '));
   }
 }

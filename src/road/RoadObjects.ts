@@ -1,6 +1,6 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, GAME_WIDTH } from '../config';
-import { Road } from './Road';
+import { newSample, Road } from './Road';
 import type { RoadObjectKind, RoadObjectSpec } from './pieces';
 
 interface ActiveObject {
@@ -29,6 +29,7 @@ export class RoadObjects {
   private pending: RoadObjectSpec[] = [];
   private active: ActiveObject[] = [];
   private pools = new Map<string, Phaser.GameObjects.Image[]>();
+  private scratch = newSample();
 
   constructor(scene: Phaser.Scene, road: Road) {
     this.scene = scene;
@@ -101,6 +102,40 @@ export class RoadObjects {
       }
     }
     return result;
+  }
+
+  /** Hazard test for AI vehicles. Unlike `collide`, oil is never used up. */
+  hitTest(x: number, w: number, halfW: number, halfH: number): HazardHit {
+    let result: HazardHit = null;
+    for (const o of this.active) {
+      const hit = HIT[o.kind];
+      if (!hit) continue;
+      if (Math.abs(o.w - w) > hit.hh + halfH) continue;
+      if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
+      if (o.kind === 'barrier') return 'barrier';
+      result = 'oil';
+    }
+    return result;
+  }
+
+  /**
+   * Is there a barrier within `ahead` world units in front of (x, w) that a
+   * vehicle of half-width `halfW` would hit? Includes barriers not yet spawned.
+   */
+  barrierAhead(x: number, w: number, ahead: number, halfW: number): boolean {
+    const reach = halfW + (HIT.barrier?.hw ?? 12) + 6;
+    for (const o of this.active) {
+      if (o.kind !== 'barrier' || o.w < w || o.w > w + ahead) continue;
+      if (Math.abs(o.sprite.x - x) < reach) return true;
+    }
+    for (const p of this.pending) {
+      if (p.w > w + ahead) break; // sorted by w
+      if (p.kind !== 'barrier' || p.w < w) continue;
+      const r = this.road.sample(p.w, this.scratch);
+      const bx = r.outerLeft + (r.outerRight - r.outerLeft) * (p.frac ?? 0.5);
+      if (Math.abs(bx - x) < reach) return true;
+    }
+    return false;
   }
 
   /** Remove hazards near world `w` so a respawning player isn't instantly hit. */

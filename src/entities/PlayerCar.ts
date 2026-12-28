@@ -2,6 +2,9 @@ import Phaser from 'phaser';
 import { DEPTH, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y } from '../config';
 import type { InputState } from '../input/InputManager';
 
+/** How fast a collision shove bleeds off (px/s^2). */
+const KNOCK_DECAY = 1500;
+
 export type PlayerStatus = 'driving' | 'crashed' | 'respawning';
 
 /**
@@ -15,6 +18,8 @@ export class PlayerCar {
   status: PlayerStatus = 'driving';
 
   private vx = 0;
+  /** Sideways shove from collisions; decays independently of steering. */
+  private knockVx = 0;
   private yOffset = 0;
   private invulnUntil = 0;
   private skidUntil = 0;
@@ -72,7 +77,9 @@ export class PlayerCar {
     this.vx += Phaser.Math.Clamp(dv, -rate * dt, rate * dt);
 
     const s = this.sprite;
-    s.x = Phaser.Math.Clamp(s.x + this.vx * dt, 14, GAME_WIDTH - 14);
+    s.x = Phaser.Math.Clamp(s.x + (this.vx + this.knockVx) * dt, 14, GAME_WIDTH - 14);
+    const kd = KNOCK_DECAY * dt;
+    this.knockVx = Math.abs(this.knockVx) <= kd ? 0 : this.knockVx - Math.sign(this.knockVx) * kd;
 
     // ---- vertical drift with speed ----
     const speedT = (this.speed - PLAYER.cruiseSpeed) / (PLAYER.maxSpeed - PLAYER.cruiseSpeed);
@@ -87,7 +94,7 @@ export class PlayerCar {
     } else {
       this.skidSpin = 0;
     }
-    s.rotation = (this.vx / PLAYER.lateralSpeed) * 0.18 + this.skidSpin;
+    s.rotation = ((this.vx + this.knockVx * 0.5) / PLAYER.lateralSpeed) * 0.18 + this.skidSpin;
 
     // Blink while invulnerable.
     s.setAlpha(this.scene.time.now < this.invulnUntil ? (Math.floor(this.scene.time.now / 90) % 2 ? 0.35 : 1) : 1);
@@ -105,10 +112,18 @@ export class PlayerCar {
     this.speed *= 0.85;
   }
 
+  /** Collision shove: sideways velocity kick plus an optional speed change. */
+  knock(vx: number, speedDelta = 0): void {
+    if (this.status !== 'driving') return;
+    this.knockVx = Phaser.Math.Clamp(this.knockVx + vx, -520, 520);
+    this.speed = Phaser.Math.Clamp(this.speed + speedDelta, PLAYER.minSpeed, PLAYER.maxSpeed);
+  }
+
   crash(): void {
     if (this.status !== 'driving') return;
     this.status = 'crashed';
     this.vx = 0;
+    this.knockVx = 0;
     this.sprite.setVisible(false);
   }
 
@@ -117,6 +132,7 @@ export class PlayerCar {
     this.status = 'driving';
     this.speed = PLAYER.cruiseSpeed * 0.8;
     this.vx = 0;
+    this.knockVx = 0;
     this.yOffset = 0;
     this.skidUntil = 0;
     this.skidSpin = 0;
@@ -126,6 +142,6 @@ export class PlayerCar {
 
   /** Lateral velocity, exposed for debug display. */
   get lateralVelocity(): number {
-    return this.vx;
+    return this.vx + this.knockVx;
   }
 }

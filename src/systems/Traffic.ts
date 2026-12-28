@@ -1,0 +1,428 @@
+import Phaser from 'phaser';
+import { DEPTH, GAME_HEIGHT, PLAYER, PLAYER_ANCHOR_Y, TRAFFIC } from '../config';
+import { newSample, Road } from '../road/Road';
+import type { RoadObjects } from '../road/RoadObjects';
+import type { PlayerCar } from '../entities/PlayerCar';
+import { Drone } from '../entities/Drone';
+import { PLAYER_HH, PLAYER_HW, Vehicle, type VehicleContext, type VehicleKind } from '../entities/Vehicle';
+import { BOMB_FALL_TIME, Projectiles } from './Projectiles';
+import type { Effects } from './Effects';
+
+export type EnemyKind = 'rammer' | 'spiker' | 'gunner' | 'drone';
+export type SpawnKind = 'civilian' | EnemyKind;
+
+/** Callbacks into the game scene. */
+export interface TrafficEvents {
+  /** Something hostile got the player. `cause` is for debug/HUD text. */
+  playerHit: (cause: string) => void;
+  /** A vehicle or drone was destroyed at screen (x, y). */
+  destroyed: (info: { hostile: boolean; blamed: boolean; score: number; label: string; x: number; y: number }) => void;
+  /** A non-fatal bump, for rumble/shake. 0..1 */
+  bump: (strength: number) => void;
+}
+
+const PLAYER_MASS = 1.4;
+
+/**
+ * Owns civilian traffic, ground enemies, drones and their projectiles:
+ * spawning, AI context, collisions with the player and each other.
+ */
+export class Traffic {
+  private scene: Phaser.Scene;
+  private road: Road;
+  private objects: RoadObjects;
+  private fx: Effects;
+  private events: TrafficEvents;
+
+  readonly vehicles: Vehicle[] = [];
+  readonly drones: Drone[] = [];
+  readonly projectiles: Projectiles;
+
+  private civTimer = 1;
+  private enemyTimer = 0;
+  private grace = 0;
+  private arrows: Phaser.GameObjects.Image[] = [];
+  private sample = newSample();
+  private ctx: VehicleContext;
+
+  constructor(scene: Phaser.Scene, road: Road, objects: RoadObjects, fx: Effects, events: TrafficEvents) {
+    this.scene = scene;
+    this.road = road;
+    this.objects = objects;
+    this.fx = fx;
+    this.events = events;
+    this.projectiles = new Projectiles(scene);
+    this.enemyTimer = Phaser.Math.FloatBetween(TRAFFIC.enemyInterval[0], TRAFFIC.enemyInterval[1]) * 0.5;
+    this.ctx = {
+      dt: 0,
+      now: 0,
+      distance: 0,
+      road,
+      objects,
+      playerX: 0,
+      playerW: 0,
+      playerSpeed: 0,
+      playerActive: false,
+      difficulty: 0,
+      fireBullet: (x, w, speed, owner) => this.projectiles.fireBullet(x, w, speed, owner),
+    };
+  }
+
+  get enemyCount(): number {
+    return this.vehicles.filter((v) => v.hostile && !v.leaving).length + this.drones.filter((d) => !d.leaving).length;
+  }
+
+  get civilianCount(): number {
+    return this.vehicles.filter((v) => !v.hostile).length;
+  }
+
+  update(dt: number, distance: number, player: PlayerCar): void {
+    const now = this.scene.time.now;
+    const playerW = Road.worldAt(player.y, distance);
+    const driving = player.status === 'driving';
+    const difficulty = Road.difficultyAt(distance);
+
+    const ctx = this.ctx;
+    ctx.dt = dt;
+    ctx.now = now;
+    ctx.distance = distance;
+    ctx.playerX = player.x;
+    ctx.playerW = playerW;
+    ctx.playerSpeed = driving ? player.speed : PLAYER.cruiseSpeed * 0.25;
+    ctx.playerActive = driving && !player.invulnerable;
+    ctx.difficulty = difficulty;
+
+    if (driving) this.grace = Math.max(0, this.grace - dt);
+    this.spawnTick(dt, distance, player, difficulty);
+
+    this.computeBlocking();
+    for (const v of this.vehicles) v.update(ctx);
+
+    for (let i = this.drones.length - 1; i >= 0; i--) {
+      const d = this.drones[i];
+      const keep = d.update({
+        dt,
+        playerX: player.x,
+        playerActive: ctx.playerActive,
+        difficulty,
+        dropBomb: (fx, fy) => {
+          // Aim where the player will be when the bomb lands.
+          const lead = (driving ? player.speed : 0) * BOMB_FALL_TIME;
+          this.projectiles.dropBomb(fx, fy, player.x + player.lateralVelocity * 0.25, playerW + lead);
+        },
+      });
+      if (!keep) {
+        d.destroy();
+        this.drones.splice(i, 1);
+      }
+    }
+
+    this.vehicleCollisions(now);
+    if (ctx.playerActive) this.playerCollisions(player, playerW, now);
+    this.hazardsAndRoad(distance, now);
+
+    this.projectiles.update(dt, distance, now, {
+      bulletAt: (x, w, r, owner) => this.bulletHit(x, w, r, owner, player, playerW),
+      bombAt: (x, w, r) => this.bombHit(x, w, r, player, playerW, distance),
+    });
+
+    this.cullAndRender(distance, now);
+  }
+
+  // ------------------------------------------------------------------
+  // Spawning
+
+  private spawnTick(dt: number, distance: number, player: PlayerCar, difficulty: number): void {
+    if (player.status !== 'driving') return;
+
+    if (distance > TRAFFIC.civilianStart) {
+      this.civTimer -= dt * (0.6 + 0.4 * (player.speed / PLAYER.cruiseSpeed));
+      if (this.civTimer <= 0) {
+        this.civTimer = Phaser.Math.FloatBetween(TRAFFIC.civilianInterval[0], TRAFFIC.civilianInterval[1]);
+        if (this.civilianCount < TRAFFIC.maxCivilians) this.spawn('civilian', distance);
+      }
+    }
+
+    if (distance > TRAFFIC.enemyStart && this.grace <= 0) {
+      this.enemyTimer -= dt;
+      const maxEnemies = 1 + Math.floor(difficulty * 2.5);
+      if (this.enemyTimer <= 0) {
+        const lo = Phaser.Math.Linear(TRAFFIC.enemyInterval[0], TRAFFIC.enemyIntervalHard[0], difficulty);
+        const hi = Phaser.Math.Linear(TRAFFIC.enemyInterval[1], TRAFFIC.enemyIntervalHard[1], difficulty);
+        this.enemyTimer = Phaser.Math.FloatBetween(lo, hi);
+        if (this.enemyCount < maxEnemies) this.spawn(this.pickEnemy(difficulty), distance);
+      }
+    }
+  }
+
+  private pickEnemy(d: number): EnemyKind {
+    const options: Array<[EnemyKind, number]> = [
+      ['rammer', 3],
+      ['gunner', d > 0.12 ? 2 : 0],
+      ['spiker', d > 0.22 ? 1.6 : 0],
+      ['drone', d > 0.32 && this.drones.length === 0 ? 1.2 : 0],
+    ];
+    const total = options.reduce((s, o) => s + o[1], 0);
+    let roll = Math.random() * total;
+    for (const [kind, weight] of options) {
+      roll -= weight;
+      if (roll <= 0) return kind;
+    }
+    return 'rammer';
+  }
+
+  /** Spawn something now (also used by debug keys). Returns false if there was no room. */
+  spawn(kind: SpawnKind, distance: number): boolean {
+    const difficulty = Road.difficultyAt(distance);
+    if (kind === 'drone') {
+      const r = this.road.sample(Road.worldAt(150, distance), this.sample);
+      this.drones.push(new Drone(this.scene, (r.outerLeft + r.outerRight) / 2, difficulty));
+      return true;
+    }
+
+    // Civilians and gunners enter from the top; rammers and spikers from behind.
+    const fromBehind = kind === 'rammer' || kind === 'spiker';
+    const w = fromBehind ? Road.worldAt(GAME_HEIGHT + 70, distance) : Road.worldAt(-70, distance);
+    const r = this.road.sample(w, this.sample);
+    const span = r.spans[Math.floor(Math.random() * r.count)];
+
+    const vkind: VehicleKind = kind === 'civilian' ? (Math.random() < 0.25 ? 'van' : 'sedan') : kind;
+    const hw = vkind === 'spiker' ? 15 : 13;
+    const pad = hw + 6;
+    if (span.right - span.left < pad * 2) return false;
+
+    // Try a few lanes for one that's clear of other vehicles and barriers.
+    const fracs = Phaser.Utils.Array.Shuffle([0.15, 0.5, 0.85, 0.3, 0.7]);
+    for (const f of fracs) {
+      const x = span.left + pad + (span.right - span.left - pad * 2) * f;
+      const crowded = this.vehicles.some((v) => Math.abs(v.w - w) < 110 && Math.abs(v.x - x) < 36);
+      if (crowded) continue;
+      if (!fromBehind && this.objects.barrierAhead(x, w - 60, 240, hw)) continue;
+
+      const playerSpeed = this.ctx.playerSpeed || PLAYER.cruiseSpeed;
+      let speed: number;
+      if (kind === 'civilian') speed = Phaser.Math.Between(140, 220);
+      else if (fromBehind) speed = playerSpeed + 180;
+      else speed = Math.max(120, playerSpeed - 120); // gunner drops down into view, then settles ahead
+      this.vehicles.push(new Vehicle(this.scene, vkind, x, w, speed, f));
+      return true;
+    }
+    return false;
+  }
+
+  // ------------------------------------------------------------------
+  // Collisions
+
+  /** Civilians slow down for slower vehicles directly ahead in their lane. */
+  private computeBlocking(): void {
+    for (const v of this.vehicles) {
+      v.blockedSpeed = Infinity;
+      if (v.hostile) continue;
+      for (const o of this.vehicles) {
+        if (o === v) continue;
+        const ahead = o.w - v.w;
+        if (ahead > 0 && ahead < v.hh + o.hh + 50 && Math.abs(o.x - v.x) < v.hw + o.hw + 4) {
+          v.blockedSpeed = Math.min(v.blockedSpeed, o.speed - 10);
+        }
+      }
+    }
+  }
+
+  private vehicleCollisions(now: number): void {
+    const vs = this.vehicles;
+    for (let i = 0; i < vs.length; i++) {
+      const a = vs[i];
+      for (let j = i + 1; j < vs.length; j++) {
+        const b = vs[j];
+        const dx = b.x - a.x;
+        const dw = b.w - a.w;
+        const ox = a.hw + b.hw - Math.abs(dx);
+        const ow = a.hh + b.hh - Math.abs(dw);
+        if (ox <= 0 || ow <= 0) continue;
+
+        // Blame spreads through chain reactions the player started; only
+        // those get a real shove, ordinary AI fender-benders just separate.
+        const blame = Math.max(a.lastPlayerContact, b.lastPlayerContact);
+        const chain = now - blame < TRAFFIC.blameWindow;
+        if (chain) {
+          a.lastPlayerContact = blame;
+          b.lastPlayerContact = blame;
+        }
+
+        if (ox < ow) {
+          const dir = Math.sign(dx) || 1;
+          const total = a.def.mass + b.def.mass;
+          a.x -= dir * ox * (b.def.mass / total);
+          b.x += dir * ox * (a.def.mass / total);
+          if (chain) {
+            const push = 160 + Math.abs(a.vx + a.knockVx - (b.vx + b.knockVx)) * 0.5;
+            a.knock(-dir * push * (b.def.mass / total), 200);
+            b.knock(dir * push * (a.def.mass / total), 200);
+          }
+        } else {
+          const [back, front] = dw > 0 ? [a, b] : [b, a];
+          back.w -= ow;
+          const mid = (back.speed * back.def.mass + front.speed * front.def.mass) / (back.def.mass + front.def.mass);
+          back.speed = Math.min(back.speed, mid - 20);
+          front.speed = Math.max(front.speed, mid + 20);
+        }
+      }
+    }
+  }
+
+  private playerCollisions(player: PlayerCar, pw: number, now: number): void {
+    const pvx = player.lateralVelocity;
+    for (const v of this.vehicles) {
+      if (!v.alive || v.contactCooldown > 0) continue;
+      const dx = v.x - player.x;
+      const dw = v.w - pw;
+      const reach = v.bladeReach;
+      const ox = v.hw + PLAYER_HW + reach - Math.abs(dx);
+      const ow = v.hh + PLAYER_HH - Math.abs(dw);
+      if (ox <= 0 || ow <= 0) continue;
+
+      v.lastPlayerContact = now;
+      v.contactCooldown = 0.12;
+
+      // Thresher blades shred the player on side contact.
+      if (reach > 0 && Math.abs(dw) < v.hh + PLAYER_HH - 8) {
+        this.events.playerHit('blades');
+        return;
+      }
+
+      const mv = v.def.mass;
+      const total = PLAYER_MASS + mv;
+      if (ox - reach < ow) {
+        // Side impact: shove both apart, heavier car moves less.
+        const dir = Math.sign(dx) || 1;
+        const closing = Math.max(0, (pvx - (v.vx + v.knockVx)) * dir);
+        let k = 300 + closing * 0.8;
+        if (v.lunging) k += 260;
+        v.x += dir * ox * (PLAYER_MASS / total);
+        player.sprite.x -= dir * ox * (mv / total);
+        // A lunging rammer is the aggressor: it barely recoils.
+        v.knock(dir * k * (PLAYER_MASS / total) * (v.lunging ? 0.4 : 1), 350);
+        player.knock(-dir * k * (mv / total) * 1.1);
+        v.attackLanded();
+        this.events.bump(Math.min(1, k / 700));
+      } else if (dw > 0) {
+        // Player rear-ends the vehicle: it gets shoved forward, player loses speed.
+        v.w += ow;
+        const before = player.speed;
+        v.speed = Math.max(v.speed, before) + 40 * (PLAYER_MASS / mv);
+        player.knock((Math.random() - 0.5) * 120, -Math.max(0, before - v.speed) * 0.5 - 50);
+        this.events.bump(0.4);
+      } else {
+        // Hit from behind: the vehicle is bounced back, player gets a push.
+        v.w -= ow;
+        v.speed = Math.min(v.speed, player.speed) - 80;
+        player.knock((Math.random() - 0.5) * 160, 60);
+        this.events.bump(0.5);
+      }
+    }
+  }
+
+  /** Vehicles crash on leaving the road or hitting barriers, and skid on oil. */
+  private hazardsAndRoad(distance: number, now: number): void {
+    for (const v of this.vehicles) {
+      if (!v.alive) continue;
+      const y = Road.screenAt(v.w, distance);
+      if (y < -120 || y > GAME_HEIGHT + 120) continue; // only judge on/near screen
+      if (!this.road.isOnRoad(v.x, v.w, v.hw * 0.4)) {
+        this.wreck(v, distance, now, 'offroad');
+        continue;
+      }
+      const hit = this.objects.hitTest(v.x, v.w, v.hw - 2, v.hh - 4);
+      if (hit === 'barrier') this.wreck(v, distance, now, 'barrier');
+      else if (hit === 'oil') v.skid(now);
+    }
+  }
+
+  private bulletHit(x: number, w: number, r: number, owner: Vehicle | null, player: PlayerCar, pw: number): boolean {
+    if (this.ctx.playerActive && Math.abs(x - player.x) < PLAYER_HW + r - 2 && Math.abs(w - pw) < PLAYER_HH + r - 4) {
+      this.events.playerHit('bullet');
+      return true;
+    }
+    for (const v of this.vehicles) {
+      if (v === owner || !v.alive) continue;
+      if (Math.abs(x - v.x) < v.hw + r && Math.abs(w - v.w) < v.hh + r) {
+        this.wreck(v, this.ctx.distance, this.ctx.now, 'bullet');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private bombHit(x: number, w: number, r: number, player: PlayerCar, pw: number, distance: number): void {
+    const y = Road.screenAt(w, distance);
+    this.fx.explosion(x, y, 0.9);
+    this.fx.scorch(x, y);
+    if (this.ctx.playerActive && Math.hypot(x - player.x, (w - pw) * 0.8) < r + PLAYER_HW) {
+      this.events.playerHit('bomb');
+    }
+    for (const v of this.vehicles) {
+      if (v.alive && Math.hypot(x - v.x, (w - v.w) * 0.8) < r + v.hw) this.wreck(v, distance, this.ctx.now, 'bomb');
+    }
+  }
+
+  private wreck(v: Vehicle, distance: number, now: number, _cause: 'offroad' | 'barrier' | 'bullet' | 'bomb'): void {
+    if (!v.alive) return;
+    const y = Road.screenAt(v.w, distance);
+    this.fx.explosion(v.x, y, v.def.mass > 2 ? 1.1 : 0.75);
+    const blamed = now - v.lastPlayerContact < TRAFFIC.blameWindow;
+    this.events.destroyed({ hostile: v.hostile, blamed, score: v.def.score, label: v.def.label, x: v.x, y });
+    v.destroy();
+  }
+
+  // ------------------------------------------------------------------
+  // Housekeeping
+
+  private cullAndRender(distance: number, now: number): void {
+    let arrowIdx = 0;
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
+      if (!v.alive) {
+        this.vehicles.splice(i, 1);
+        continue;
+      }
+      const y = Road.screenAt(v.w, distance);
+      const tooFarBehind = y > GAME_HEIGHT + (v.hostile && !v.leaving ? 420 : 140);
+      const tooFarAhead = y < -500;
+      if (tooFarBehind || tooFarAhead) {
+        v.destroy();
+        this.vehicles.splice(i, 1);
+        continue;
+      }
+      v.render(distance, now);
+
+      // Warn about enemies closing in from below the screen.
+      if (v.hostile && !v.leaving && y > GAME_HEIGHT - 10) {
+        const a = this.arrows[arrowIdx] ?? this.scene.add.image(0, 0, 'warn-arrow').setDepth(DEPTH.overlay - 1);
+        this.arrows[arrowIdx++] = a;
+        a.setPosition(v.x, GAME_HEIGHT - 14).setVisible(Math.floor(now / 160) % 2 === 0);
+      }
+    }
+    for (let i = arrowIdx; i < this.arrows.length; i++) this.arrows[i].setVisible(false);
+  }
+
+  /** Player just crashed: enemies back off, shots are cancelled. */
+  onPlayerCrash(): void {
+    for (const v of this.vehicles) v.leave();
+    for (const d of this.drones) d.leave();
+    this.projectiles.clear();
+  }
+
+  /** Clear the area around a respawn point (no score either way). */
+  clearForRespawn(distance: number): void {
+    const pw = Road.worldAt(PLAYER_ANCHOR_Y, distance);
+    for (let i = this.vehicles.length - 1; i >= 0; i--) {
+      const v = this.vehicles[i];
+      if (v.w > pw - 220 && v.w < pw + 260) {
+        v.destroy();
+        this.vehicles.splice(i, 1);
+      }
+    }
+    this.projectiles.clear();
+    this.grace = TRAFFIC.respawnGrace;
+  }
+}
