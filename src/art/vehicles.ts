@@ -13,6 +13,8 @@ export function generateVehicleTextures(scene: Phaser.Scene): void {
   gunner(scene);
   drone(scene);
   misc(scene);
+  supplyTruck(scene);
+  weapons(scene);
 }
 
 function make(scene: Phaser.Scene): Phaser.GameObjects.Graphics {
@@ -269,5 +271,75 @@ function misc(scene: Phaser.Scene): void {
   g.fillRect(8, 5, 4, 5);
   g.fillRect(8, 11, 4, 2);
   g.generateTexture('warn-arrow', 20, 14);
+  g.destroy();
+}
+
+/** Supply truck: long box trailer with a rear loading ramp (closed and open). */
+function supplyTruck(scene: Phaser.Scene): void {
+  const w = 34;
+  const h = 84;
+  for (const open of [false, true]) {
+    const g = make(scene);
+    const H = open ? h + 14 : h;
+    tyres(g, w, 6, 50, 11, 5);
+    g.fillStyle(0x0b0b0d);
+    g.fillRect(0, 64, 5, 11);
+    g.fillRect(w - 5, 64, 5, 11);
+    // cab
+    g.fillStyle(0x2f4f7a);
+    g.fillRoundedRect(4, 0, w - 8, 18, 4);
+    g.fillStyle(0x10161f);
+    g.fillRect(7, 3, w - 14, 5);
+    // trailer box
+    g.fillStyle(0xd7dde4);
+    g.fillRect(3, 20, w - 6, h - 22);
+    g.fillStyle(0x3fe0ff);
+    g.fillRect(3, 34, w - 6, 3);
+    g.fillRect(3, 40, w - 6, 1);
+    // roof chevrons
+    g.fillStyle(0xb5bcc5);
+    for (let y = 46; y < h - 8; y += 8) g.fillRect(6, y, w - 12, 2);
+    if (open) {
+      // lowered ramp with guide lights
+      g.fillStyle(0x5d636c);
+      g.fillRect(7, h - 2, w - 14, 16);
+      g.fillStyle(0x9aa1ab);
+      for (let y = h; y < H - 1; y += 4) g.fillRect(8, y, w - 16, 1);
+      g.fillStyle(0x3fff8a);
+      g.fillRect(5, h - 3, 2, 3);
+      g.fillRect(w - 7, h - 3, 2, 3);
+    } else {
+      g.fillStyle(0x9aa1ab);
+      g.fillRect(5, h - 4, w - 10, 3);
+      g.fillStyle(0xff3344);
+      g.fillRect(4, h - 2, 4, 2);
+      g.fillRect(w - 8, h - 2, 4, 2);
+    }
+    g.generateTexture(open ? 'supply-truck-open' : 'supply-truck', w, H);
+    g.destroy();
+  }
+}
+
+/** Player projectiles and special-weapon art. */
+function weapons(scene: Phaser.Scene): void {
+  let g = make(scene);
+  g.fillStyle(0x3fe0ff, 0.5);
+  g.fillRect(0, 0, 4, 12);
+  g.fillStyle(0xe6fbff);
+  g.fillRect(1, 1, 2, 9);
+  g.generateTexture('player-bullet', 4, 12);
+  g.destroy();
+
+  g = make(scene);
+  g.fillStyle(0xe6e9ee);
+  g.fillRect(2, 2, 4, 14);
+  g.fillStyle(0xff3b30);
+  g.fillTriangle(2, 2, 6, 2, 4, 0);
+  g.fillStyle(0x5d636c);
+  g.fillTriangle(0, 16, 2, 11, 2, 16);
+  g.fillTriangle(8, 16, 6, 11, 6, 16);
+  g.fillStyle(0xffb13b);
+  g.fillRect(3, 16, 2, 3);
+  g.generateTexture('missile', 8, 19);
   g.destroy();
 }

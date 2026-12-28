@@ -261,13 +261,15 @@ export class InputManager {
   }
 
   /** Human-readable prompt label for an action, based on the last device used. */
-  label(action: 'fire' | 'special' | 'pause' | 'confirm' | 'throttle' | 'brake' | 'steer'): string {
+  label(action: 'fire' | 'special' | 'switch' | 'pause' | 'confirm' | 'throttle' | 'brake' | 'steer'): string {
     const pad = this.lastDevice === 'gamepad';
     switch (action) {
       case 'fire':
         return pad ? 'A' : 'SPACE';
       case 'special':
         return pad ? 'B' : 'K';
+      case 'switch':
+        return pad ? 'Y' : 'L';
       case 'pause':
         return pad ? 'START' : 'ESC';
       case 'confirm':

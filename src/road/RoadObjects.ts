@@ -9,9 +9,12 @@ interface ActiveObject {
   sprite: Phaser.GameObjects.Image;
   /** Oil patches only affect the car once. */
   used: boolean;
+  /** Oil dropped by the player's oil-slick special (the player is immune to it). */
+  playerMade: boolean;
 }
 
-export type HazardHit = 'barrier' | 'oil' | null;
+/** 'slick' is oil the player dropped, so wrecks it causes are the player's doing. */
+export type HazardHit = 'barrier' | 'oil' | 'slick' | null;
 
 /** Collision half-extents for hazards (world px). */
 const HIT: Partial<Record<RoadObjectKind, { hw: number; hh: number }>> = {
@@ -81,7 +84,14 @@ export class RoadObjects {
 
     const sprite = this.acquire(spec.kind).setPosition(x, 0).setDepth(depth).setVisible(true);
     sprite.setRotation(spec.kind === 'oil' ? (spec.w % 7) * 0.4 : 0);
-    this.active.push({ kind: spec.kind, w: spec.w, sprite, used: false });
+    this.active.push({ kind: spec.kind, w: spec.w, sprite, used: false, playerMade: false });
+  }
+
+  /** Oil-slick special: drop a patch at screen x, world w. */
+  addSlick(x: number, w: number): void {
+    const sprite = this.acquire('oil').setPosition(x, 0).setDepth(DEPTH.ground + 1).setVisible(true);
+    sprite.setRotation(Math.random() * Math.PI);
+    this.active.push({ kind: 'oil', w, sprite, used: false, playerMade: true });
   }
 
   /**
@@ -92,7 +102,7 @@ export class RoadObjects {
     let result: HazardHit = null;
     for (const o of this.active) {
       const hit = HIT[o.kind];
-      if (!hit || o.used) continue;
+      if (!hit || o.used || o.playerMade) continue;
       if (Math.abs(o.w - w) > hit.hh + halfH) continue;
       if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
       if (o.kind === 'barrier') return 'barrier';
@@ -113,7 +123,7 @@ export class RoadObjects {
       if (Math.abs(o.w - w) > hit.hh + halfH) continue;
       if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
       if (o.kind === 'barrier') return 'barrier';
-      result = 'oil';
+      if (result !== 'slick') result = o.playerMade ? 'slick' : 'oil';
     }
     return result;
   }

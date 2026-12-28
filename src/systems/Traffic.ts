@@ -9,7 +9,8 @@ import { BOMB_FALL_TIME, Projectiles } from './Projectiles';
 import type { Effects } from './Effects';
 
 export type EnemyKind = 'rammer' | 'spiker' | 'gunner' | 'drone';
-export type SpawnKind = 'civilian' | EnemyKind;
+export type SpawnKind = 'civilian' | 'truck' | EnemyKind;
+export type WreckCause = 'offroad' | 'barrier' | 'bullet' | 'bomb' | 'gun' | 'missile';
 
 /** Callbacks into the game scene. */
 export interface TrafficEvents {
@@ -19,6 +20,10 @@ export interface TrafficEvents {
   destroyed: (info: { hostile: boolean; blamed: boolean; score: number; label: string; x: number; y: number }) => void;
   /** A non-fatal bump, for rumble/shake. 0..1 */
   bump: (strength: number) => void;
+  /** The player drove into the back of the supply truck. */
+  supply: () => void;
+  /** A supply truck has entered the road. */
+  truckIncoming: () => void;
 }
 
 const PLAYER_MASS = 1.4;
@@ -39,6 +44,7 @@ export class Traffic {
   readonly projectiles: Projectiles;
 
   private civTimer = 1;
+  private truckTimer: number = TRAFFIC.supplyFirst;
   private enemyTimer = 0;
   private grace = 0;
   private arrows: Phaser.GameObjects.Image[] = [];
@@ -75,7 +81,7 @@ export class Traffic {
   }
 
   get civilianCount(): number {
-    return this.vehicles.filter((v) => !v.hostile).length;
+    return this.vehicles.filter((v) => !v.hostile && v.kind !== 'truck').length;
   }
 
   update(dt: number, distance: number, player: PlayerCar): void {
@@ -146,6 +152,14 @@ export class Traffic {
       }
     }
 
+    // Supply truck: one at a time, on a timer.
+    if (distance > TRAFFIC.civilianStart && !this.vehicles.some((v) => v.kind === 'truck')) {
+      this.truckTimer -= dt;
+      if (this.truckTimer <= 0 && this.spawn('truck', distance)) {
+        this.truckTimer = Phaser.Math.FloatBetween(TRAFFIC.supplyInterval[0], TRAFFIC.supplyInterval[1]);
+      }
+    }
+
     if (distance > TRAFFIC.enemyStart && this.grace <= 0) {
       this.enemyTimer -= dt;
       const maxEnemies = 1 + Math.floor(difficulty * 2.5);
@@ -185,12 +199,14 @@ export class Traffic {
 
     // Civilians and gunners enter from the top; rammers and spikers from behind.
     const fromBehind = kind === 'rammer' || kind === 'spiker';
-    const w = fromBehind ? Road.worldAt(GAME_HEIGHT + 70, distance) : Road.worldAt(-70, distance);
+    const w = fromBehind
+      ? Road.worldAt(GAME_HEIGHT + 70, distance)
+      : Road.worldAt(kind === 'truck' ? -110 : -70, distance);
     const r = this.road.sample(w, this.sample);
     const span = r.spans[Math.floor(Math.random() * r.count)];
 
     const vkind: VehicleKind = kind === 'civilian' ? (Math.random() < 0.25 ? 'van' : 'sedan') : kind;
-    const hw = vkind === 'spiker' ? 15 : 13;
+    const hw = vkind === 'spiker' || vkind === 'truck' ? 15 : 13;
     const pad = hw + 6;
     if (span.right - span.left < pad * 2) return false;
 
@@ -198,16 +214,18 @@ export class Traffic {
     const fracs = Phaser.Utils.Array.Shuffle([0.15, 0.5, 0.85, 0.3, 0.7]);
     for (const f of fracs) {
       const x = span.left + pad + (span.right - span.left - pad * 2) * f;
-      const crowded = this.vehicles.some((v) => Math.abs(v.w - w) < 110 && Math.abs(v.x - x) < 36);
+      const crowded = this.vehicles.some((v) => Math.abs(v.w - w) < 140 && Math.abs(v.x - x) < 36);
       if (crowded) continue;
       if (!fromBehind && this.objects.barrierAhead(x, w - 60, 240, hw)) continue;
 
       const playerSpeed = this.ctx.playerSpeed || PLAYER.cruiseSpeed;
       let speed: number;
       if (kind === 'civilian') speed = Phaser.Math.Between(140, 220);
+      else if (kind === 'truck') speed = 165;
       else if (fromBehind) speed = playerSpeed + 180;
       else speed = Math.max(120, playerSpeed - 120); // gunner drops down into view, then settles ahead
       this.vehicles.push(new Vehicle(this.scene, vkind, x, w, speed, f));
+      if (kind === 'truck') this.events.truckIncoming();
       return true;
     }
     return false;
@@ -297,6 +315,16 @@ export class Traffic {
       }
       if (v.contactCooldown > 0) continue;
 
+      // Drive straight into the back of the supply truck to dock.
+      if (v.kind === 'truck' && !v.docked && dw > 0 && Math.abs(dx) < 14) {
+        v.docked = true;
+        v.w += ow;
+        v.contactCooldown = 0.5;
+        player.knock(0, -Math.max(0, player.speed - v.speed) * 0.6);
+        this.events.supply();
+        continue;
+      }
+
       v.lastPlayerContact = now;
       v.contactCooldown = 0.12;
 
@@ -342,7 +370,7 @@ export class Traffic {
   /** Vehicles crash on leaving the road or hitting barriers, and skid on oil. */
   private hazardsAndRoad(distance: number, now: number): void {
     for (const v of this.vehicles) {
-      if (!v.alive) continue;
+      if (!v.alive || v.kind === 'truck') continue;
       const y = Road.screenAt(v.w, distance);
       if (y < -120 || y > GAME_HEIGHT + 120) continue; // only judge on/near screen
       if (!this.road.isOnRoad(v.x, v.w, v.hw * 0.4)) {
@@ -352,6 +380,11 @@ export class Traffic {
       const hit = this.objects.hitTest(v.x, v.w, v.hw - 2, v.hh - 4);
       if (hit === 'barrier') this.wreck(v, distance, now, 'barrier');
       else if (hit === 'oil') v.skid(now);
+      else if (hit === 'slick') {
+        // The player's own oil: whatever happens next is on them.
+        v.skid(now);
+        v.lastPlayerContact = now;
+      }
     }
   }
 
@@ -363,7 +396,7 @@ export class Traffic {
     for (const v of this.vehicles) {
       if (v === owner || !v.alive) continue;
       if (Math.abs(x - v.x) < v.hw + r && Math.abs(w - v.w) < v.hh + r) {
-        this.wreck(v, this.ctx.distance, this.ctx.now, 'bullet');
+        if (v.kind !== 'truck') this.wreck(v, this.ctx.distance, this.ctx.now, 'bullet');
         return true;
       }
     }
@@ -378,20 +411,68 @@ export class Traffic {
       this.events.playerHit('bomb');
     }
     for (const v of this.vehicles) {
-      if (v.alive && Math.hypot(x - v.x, (w - v.w) * 0.8) < r + v.hw) this.wreck(v, distance, this.ctx.now, 'bomb');
+      if (v.alive && v.kind !== 'truck' && Math.hypot(x - v.x, (w - v.w) * 0.8) < r + v.hw) this.wreck(v, distance, this.ctx.now, 'bomb');
     }
   }
 
-  private wreck(v: Vehicle, distance: number, now: number, cause: 'offroad' | 'barrier' | 'bullet' | 'bomb'): void {
-    if (!v.alive) return;
+  /** Player machine-gun hit. Returns true if the vehicle stopped the bullet. */
+  shoot(v: Vehicle, damage: number): boolean {
+    if (!v.alive) return false;
+    const now = this.scene.time.now;
+    const y = Road.screenAt(v.w, this.ctx.distance);
+    if (v.hp === Infinity) {
+      this.fx.ricochet(v.x, y + v.hh);
+      return true;
+    }
+    v.lastPlayerContact = now;
+    this.fx.ricochet(v.x, y + v.hh * 0.6);
+    if (v.damage(damage)) this.wreck(v, this.ctx.distance, now, 'gun');
+    return true;
+  }
+
+  /** Player missile hit on a ground vehicle (trucks are flown over). */
+  missileHit(v: Vehicle): void {
+    if (!v.alive || v.kind === 'truck') return;
+    v.lastPlayerContact = this.scene.time.now;
+    this.wreck(v, this.ctx.distance, this.scene.time.now, 'missile');
+  }
+
+  /** Player missile hit on a drone. */
+  missileHitDrone(d: Drone): void {
+    if (!d.alive) return;
+    d.hp--;
+    if (d.hp > 0) return;
+    this.fx.explosion(d.x, d.y, 1);
+    this.events.destroyed({ hostile: true, blamed: this.player?.status === 'driving', score: d.score, label: d.label, x: d.x, y: d.y });
+    d.destroy();
+    const i = this.drones.indexOf(d);
+    if (i >= 0) this.drones.splice(i, 1);
+  }
+
+  /** Smoke screen: blind any vehicle within `r` of world point (x, w). */
+  smokeAt(x: number, w: number, r: number): void {
+    const now = this.scene.time.now;
+    for (const v of this.vehicles) {
+      if (!v.alive || v.kind === 'truck') continue;
+      if (Math.abs(v.x - x) < r + v.hw && Math.abs(v.w - w) < r + v.hh) {
+        v.blind(1.1);
+        v.lastPlayerContact = now;
+      }
+    }
+  }
+
+  private wreck(v: Vehicle, distance: number, now: number, cause: WreckCause): void {
+    if (!v.alive || v.kind === 'truck') return;
     const y = Road.screenAt(v.w, distance);
     this.fx.explosion(v.x, y, v.def.mass > 2 ? 1.1 : 0.75);
     // Only shoves the player made count (enemy bullets and bombs are never the
     // player's doing), and nothing counts once the player is off the road.
+    const driving = this.player?.status === 'driving';
     const blamed =
-      this.player?.status === 'driving' &&
-      (cause === 'offroad' || cause === 'barrier') &&
-      now - v.lastPlayerContact < TRAFFIC.blameWindow;
+      driving &&
+      (cause === 'gun' ||
+        cause === 'missile' ||
+        ((cause === 'offroad' || cause === 'barrier') && now - v.lastPlayerContact < TRAFFIC.blameWindow));
     this.events.destroyed({ hostile: v.hostile, blamed, score: v.def.score, label: v.def.label, x: v.x, y });
     v.destroy();
   }
@@ -414,6 +495,10 @@ export class Traffic {
         v.destroy();
         this.vehicles.splice(i, 1);
         continue;
+      }
+      if (v.kind === 'truck' && this.player) {
+        const pw = Road.worldAt(this.player.y, distance);
+        v.rampOpen = v.w > pw && v.w - pw < 340 && Math.abs(v.x - this.player.x) < 90;
       }
       v.render(distance, now);
 
@@ -439,7 +524,7 @@ export class Traffic {
     const pw = Road.worldAt(PLAYER_ANCHOR_Y, distance);
     for (let i = this.vehicles.length - 1; i >= 0; i--) {
       const v = this.vehicles[i];
-      if (v.w > pw - 220 && v.w < pw + 260) {
+      if (v.kind !== 'truck' && v.w > pw - 220 && v.w < pw + 260) {
         v.destroy();
         this.vehicles.splice(i, 1);
       }

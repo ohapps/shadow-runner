@@ -3,7 +3,7 @@ import { DEPTH, GAME_WIDTH } from '../config';
 import { newSample, Road } from '../road/Road';
 import type { RoadObjects } from '../road/RoadObjects';
 
-export type VehicleKind = 'sedan' | 'van' | 'rammer' | 'spiker' | 'gunner';
+export type VehicleKind = 'sedan' | 'van' | 'rammer' | 'spiker' | 'gunner' | 'truck';
 
 export interface VehicleDef {
   texture: string;
@@ -18,14 +18,17 @@ export interface VehicleDef {
   /** Max sideways speed when steering. */
   lateral: number;
   label: string;
+  /** Machine-gun hits to destroy. Infinity = bullets bounce off. */
+  hp: number;
 }
 
 export const VEHICLES: Record<VehicleKind, VehicleDef> = {
-  sedan: { texture: 'civ-sedan', hw: 11, hh: 22, mass: 1, hostile: false, score: 0, lateral: 120, label: 'CIVILIAN' },
-  van: { texture: 'civ-van', hw: 12, hh: 27, mass: 1.4, hostile: false, score: 0, lateral: 100, label: 'CIVILIAN' },
-  rammer: { texture: 'enemy-rammer', hw: 13, hh: 25, mass: 1.7, hostile: true, score: 500, lateral: 260, label: 'BRUISER' },
-  spiker: { texture: 'enemy-spiker', hw: 15, hh: 28, mass: 3.2, hostile: true, score: 1000, lateral: 200, label: 'THRESHER' },
-  gunner: { texture: 'enemy-gunner', hw: 12, hh: 25, mass: 1.1, hostile: true, score: 750, lateral: 230, label: 'VIPER' },
+  sedan: { texture: 'civ-sedan', hw: 11, hh: 22, mass: 1, hostile: false, score: 0, lateral: 120, label: 'CIVILIAN', hp: 1 },
+  van: { texture: 'civ-van', hw: 12, hh: 27, mass: 1.4, hostile: false, score: 0, lateral: 100, label: 'CIVILIAN', hp: 2 },
+  rammer: { texture: 'enemy-rammer', hw: 13, hh: 25, mass: 1.7, hostile: true, score: 500, lateral: 260, label: 'BRUISER', hp: 4 },
+  spiker: { texture: 'enemy-spiker', hw: 15, hh: 28, mass: 3.2, hostile: true, score: 1000, lateral: 200, label: 'THRESHER', hp: 14 },
+  gunner: { texture: 'enemy-gunner', hw: 12, hh: 25, mass: 1.1, hostile: true, score: 750, lateral: 230, label: 'VIPER', hp: 3 },
+  truck: { texture: 'supply-truck', hw: 15, hh: 42, mass: 4, hostile: false, score: 0, lateral: 90, label: 'SUPPLY', hp: Infinity },
 };
 
 /** Civilian paint colours (multiplied over the light body texture). */
@@ -82,6 +85,16 @@ export class Vehicle {
   contactCooldown = 0;
   /** Set by Traffic each frame: speed of a slower car directly ahead, or Infinity. */
   blockedSpeed = Infinity;
+  hp: number;
+  /** Supply truck: has the player docked yet, and is the ramp lowered? */
+  docked = false;
+  rampOpen = false;
+
+  private paint = 0xffffff;
+  private flashLeft = 0;
+  /** Seconds left blinded by the player's smoke screen. */
+  private blindLeft = 0;
+  private wobbleSeed = Math.random() * 10;
 
   private cruiseSpeed: number;
   private laneFrac: number;
@@ -116,10 +129,12 @@ export class Vehicle {
     this.speed = speed;
     this.cruiseSpeed = speed;
     this.laneFrac = laneFrac;
+    this.hp = this.def.hp;
     this.state = this.def.hostile ? 'approach' : 'cruise';
     this.sprite = scene.add.image(x, -100, this.def.texture).setDepth(DEPTH.cars);
-    if (!this.def.hostile) {
-      this.sprite.setTint(PAINT[Math.floor(Math.random() * PAINT.length)]);
+    if (kind === 'sedan' || kind === 'van') {
+      this.paint = PAINT[Math.floor(Math.random() * PAINT.length)];
+      this.sprite.setTint(this.paint);
     }
     if (kind === 'spiker') {
       for (let i = 0; i < 4; i++) {
@@ -164,6 +179,23 @@ export class Vehicle {
     this.stunLeft = Math.max(this.stunLeft, stunMs / 1000);
   }
 
+  /** Machine-gun hit. Returns true if this destroyed the vehicle. */
+  damage(amount: number): boolean {
+    if (this.hp === Infinity) return false;
+    this.hp -= amount;
+    this.flashLeft = 0.07;
+    return this.hp <= 0;
+  }
+
+  /** Caught in the player's smoke screen: steering wanders and it slows down. */
+  blind(seconds: number): void {
+    this.blindLeft = Math.max(this.blindLeft, seconds);
+  }
+
+  get blinded(): boolean {
+    return this.blindLeft > 0;
+  }
+
   skid(now: number): void {
     if (now < this.skidUntil) return;
     this.skidUntil = now + 900;
@@ -201,10 +233,21 @@ export class Vehicle {
       targetSpeed = Math.min(this.cruiseSpeed, this.blockedSpeed);
       // Swerve harder when dodging a closure.
       if (this.dodging) lateral *= 1.6;
+      // A loaded-up supply truck pulls away.
+      if (this.kind === 'truck' && this.docked) targetSpeed = ctx.playerSpeed + 240;
     } else {
       [targetX, targetSpeed, lateral] = this.think(r, ctx);
       targetX = this.avoidBarriers(this.clampToRoad(r, targetX), ctx);
     }
+
+    // Smoke: lose the road, wander and brake.
+    if (this.blindLeft > 0) {
+      this.blindLeft -= dt;
+      targetX = this.x + Math.sin(this.age * 5 + this.wobbleSeed) * 90;
+      targetSpeed *= 0.6;
+      lateral = Math.max(lateral, 160);
+    }
+    this.flashLeft = Math.max(0, this.flashLeft - dt);
 
     // Longitudinal: ease toward the target speed.
     const accel = this.def.hostile ? 520 : 160;
@@ -250,10 +293,22 @@ export class Vehicle {
     const s = this.sprite;
     s.setPosition(this.x, y);
     s.rotation = ((this.vx + this.knockVx * 0.6) / 330) * 0.2 + this.spin;
-    if (this.kind === 'gunner') {
+    if (this.flashLeft > 0) {
+      s.setTint(0xff6a5a);
+    } else if (this.kind === 'gunner') {
       const flash = (this.aboutToFire || this.burstLeft > 0) && Math.floor(now / 70) % 2 === 0;
       if (flash) s.setTint(0xffc080);
       else s.clearTint();
+    } else if (this.paint !== 0xffffff) {
+      s.setTint(this.paint);
+    } else {
+      s.clearTint();
+    }
+    if (this.kind === 'truck') {
+      // The open texture is taller (ramp hangs off the back); keep the body still.
+      const open = this.rampOpen && !this.docked;
+      s.setTexture(open ? 'supply-truck-open' : 'supply-truck');
+      s.setOrigin(0.5, open ? 42 / 98 : 0.5);
     }
 
     if (this.blades.length) {

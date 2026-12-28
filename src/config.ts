@@ -48,6 +48,22 @@ export const TRAFFIC = {
   civilianPenalty: 500,
   /** A wreck within this many ms of touching the player counts as the player's doing. */
   blameWindow: 2500,
+  /** Seconds of driving until the first supply truck, then between trucks. */
+  supplyFirst: 16,
+  supplyInterval: [38, 52],
+} as const;
+
+/** Player weapons (Phase 4). */
+export const WEAPONS = {
+  gunInterval: 0.09, // seconds between shots (alternating barrels)
+  bulletSpeed: 950, // world px/s on top of the car's own speed
+  bulletRange: 640, // world px before a bullet fizzles
+  missileSpeed: 560, // screen px/s
+  missileTurn: 5, // rad/s
+  missileLife: 2.4,
+  smokeDuration: 2.2, // seconds of smoke per use
+  smokeLife: 2.8, // seconds each cloud lingers
+  smokeRadius: 34,
 } as const;
 
 export const COLORS = {

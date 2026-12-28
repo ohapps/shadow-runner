@@ -8,6 +8,7 @@ import { PIECE_KINDS } from '../road/pieces';
 import { PlayerCar } from '../entities/PlayerCar';
 import { Effects } from '../systems/Effects';
 import { Traffic, type SpawnKind } from '../systems/Traffic';
+import { SPECIALS, Weapons } from '../systems/Weapons';
 import type { HudData } from './HudScene';
 
 const FONT = '"Courier New", monospace';
@@ -21,6 +22,8 @@ export class GameScene extends Phaser.Scene {
   private player!: PlayerCar;
   private fx!: Effects;
   private traffic!: Traffic;
+  private weapons!: Weapons;
+  private toolKeys: Phaser.Input.Keyboard.Key[] = [];
   private spawnKeys: Array<[Phaser.Input.Keyboard.Key, SpawnKind]> = [];
 
   /** World coordinate at the player's anchor line. */
@@ -34,7 +37,7 @@ export class GameScene extends Phaser.Scene {
   private pauseHint!: Phaser.GameObjects.Text;
   private debugText!: Phaser.GameObjects.Text;
   private debugOn = false;
-  private hud: HudData = { score: 0, speed: 0, crashes: 0, takedowns: 0 };
+  private hud: HudData = { score: 0, speed: 0, crashes: 0, takedowns: 0, special: '', specialHint: '' };
 
   constructor() {
     super('Game');
@@ -65,7 +68,16 @@ export class GameScene extends Phaser.Scene {
         this.inputs.rumble(120 + 160 * k, 0.25 + 0.5 * k, 0.4 + 0.4 * k);
         if (k > 0.5) this.cameras.main.shake(120, 0.004 * k);
       },
+      supply: () => {
+        const kind = this.weapons.resupply();
+        const label = SPECIALS[kind].label;
+        this.game.events.emit('hud-message', `${label} LOADED`, COLORS.uiAccent);
+        this.fx.popup(this.player.x, this.player.y - 40, `+${label}`, COLORS.uiAccent);
+        this.inputs.rumble(200, 0.2, 0.6);
+      },
+      truckIncoming: () => this.game.events.emit('hud-message', 'SUPPLY TRUCK AHEAD', '#3fff8a'),
     });
+    this.weapons = new Weapons(this, this.objects, this.traffic, this.fx);
 
     this.buildPauseLayer();
     this.debugText = this.add
@@ -91,6 +103,8 @@ export class GameScene extends Phaser.Scene {
       [K.MINUS, 'drone'],
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
+    // Debug: T spawns a supply truck, Y fills every special weapon.
+    this.toolKeys = [K.T, K.Y].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => this.scene.stop('Hud'));
@@ -117,6 +131,8 @@ export class GameScene extends Phaser.Scene {
       for (const [key, kind] of this.spawnKeys) {
         if (Phaser.Input.Keyboard.JustDown(key)) this.traffic.spawn(kind, this.distance);
       }
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[0])) this.traffic.spawn('truck', this.distance);
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[1])) this.weapons.fillAll();
     }
 
     if (this.paused) {
@@ -136,6 +152,7 @@ export class GameScene extends Phaser.Scene {
     this.scenery.update(this.distance);
     this.objects.update(this.distance);
     this.traffic.update(dt, this.distance, this.player);
+    this.weapons.update(input, dt, this.distance, this.player);
 
     this.checkRoadEdge();
     this.checkHazards();
@@ -150,6 +167,11 @@ export class GameScene extends Phaser.Scene {
     this.hud.speed = this.player.status === 'driving' ? this.player.speed : 0;
     this.hud.crashes = this.crashes;
     this.hud.takedowns = this.takedowns;
+    this.hud.special = this.weapons.specialText;
+    this.hud.specialHint =
+      this.weapons.availableCount > 1
+        ? `${this.inputs.label('special')} USE   ${this.inputs.label('switch')} SWITCH`
+        : `${this.inputs.label('special')} USE`;
     this.game.events.emit('hud', this.hud);
 
     this.updateDebug();
@@ -186,6 +208,7 @@ export class GameScene extends Phaser.Scene {
     p.crash();
     this.crashes++;
     this.traffic.onPlayerCrash();
+    this.weapons.clear();
 
     this.time.delayedCall(PLAYER.respawnDelay, () => {
       const w = Road.worldAt(PLAYER_ANCHOR_Y, this.distance);
@@ -255,7 +278,8 @@ export class GameScene extends Phaser.Scene {
         `pad     ${pad ? pad.id.slice(0, 30) : 'none'}`,
         `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
-        `keys 7-0,- spawn: civ ram thr vip drone`,
+        `weapons ${this.weapons.debugText}`,
+        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo`,
       ].join('\n'),
     );
   }

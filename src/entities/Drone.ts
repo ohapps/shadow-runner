@@ -20,6 +20,8 @@ export class Drone {
   readonly sprite: Phaser.GameObjects.Image;
   readonly shadow: Phaser.GameObjects.Image;
   alive = true;
+  /** Anti-air missile hits to bring it down. */
+  hp = 1;
   readonly score = 1500;
   readonly label = 'HORNET';
 

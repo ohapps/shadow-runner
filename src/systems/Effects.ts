@@ -7,6 +7,9 @@ export class Effects {
   private fire: Phaser.GameObjects.Particles.ParticleEmitter;
   private smoke: Phaser.GameObjects.Particles.ParticleEmitter;
   private debris: Phaser.GameObjects.Particles.ParticleEmitter;
+  private sparks: Phaser.GameObjects.Particles.ParticleEmitter;
+  private screen: Phaser.GameObjects.Particles.ParticleEmitter;
+  private trail: Phaser.GameObjects.Particles.ParticleEmitter;
   private popups: Array<{ text: Phaser.GameObjects.Text; life: number }> = [];
   private scorches: Phaser.GameObjects.Image[] = [];
 
@@ -43,6 +46,55 @@ export class Effects {
         emitting: false,
       })
       .setDepth(DEPTH.fx);
+    this.sparks = scene.add
+      .particles(0, 0, 'pixel', {
+        lifespan: { min: 120, max: 260 },
+        speed: { min: 60, max: 200 },
+        scale: { start: 0.8, end: 0 },
+        tint: [0xfff2a8, 0xffffff, 0x3fe0ff],
+        blendMode: Phaser.BlendModes.ADD,
+        emitting: false,
+      })
+      .setDepth(DEPTH.fx);
+    // Smoke-screen clouds: big, slow and long-lived.
+    this.screen = scene.add
+      .particles(0, 0, 'spark', {
+        lifespan: { min: 2200, max: 3000 },
+        speed: { min: 8, max: 40 },
+        scale: { start: 2.2, end: 4.4 },
+        alpha: { start: 0.7, end: 0 },
+        tint: [0xb9c0c9, 0xd7dde4, 0x9aa1ab],
+        emitting: false,
+      })
+      .setDepth(DEPTH.fx - 4);
+    this.trail = scene.add
+      .particles(0, 0, 'spark', {
+        lifespan: { min: 250, max: 420 },
+        speed: { min: 5, max: 25 },
+        scale: { start: 0.6, end: 1.2 },
+        alpha: { start: 0.5, end: 0 },
+        tint: [0xd7dde4, 0xffb13b],
+        emitting: false,
+      })
+      .setDepth(DEPTH.fx - 1);
+  }
+
+  /** Bullet impact sparks. */
+  ricochet(x: number, y: number): void {
+    this.sparks.explode(5, x, y);
+  }
+
+  /** Muzzle flash at the gun barrels. */
+  muzzle(x: number, y: number): void {
+    this.sparks.explode(2, x, y);
+  }
+
+  smokeScreen(x: number, y: number): void {
+    this.screen.explode(3, x, y);
+  }
+
+  missileTrail(x: number, y: number): void {
+    this.trail.explode(1, x, y);
   }
 
   explosion(x: number, y: number, size = 1): void {
@@ -79,7 +131,7 @@ export class Effects {
    * popups by `dt` seconds.
    */
   scroll(dy: number, dt = 0): void {
-    for (const em of [this.fire, this.smoke, this.debris]) {
+    for (const em of [this.fire, this.smoke, this.debris, this.sparks, this.screen, this.trail]) {
       em.forEachAlive((p) => {
         p.y += dy;
       }, this);
