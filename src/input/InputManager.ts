@@ -46,7 +46,6 @@ export const PadButton = {
 } as const;
 
 const STICK_DEADZONE = 0.22;
-const TRIGGER_DEADZONE = 0.06;
 /**
  * Fire trigger hysteresis. Phaser's own `pressed` flag needs the trigger at
  * 1.0, which many pads never quite report, so read the analog value instead:
@@ -88,6 +87,7 @@ export class InputManager {
   private scene: Phaser.Scene;
   private keys: Record<string, Phaser.Input.Keyboard.Key>;
   private triggerFire = false;
+  private triggerSpecial = false;
   private prevPadButtons: boolean[] = [];
   private onDisconnect?: () => void;
 
@@ -203,17 +203,22 @@ export class InputManager {
       if (rtRaw >= FIRE_ON) this.triggerFire = true;
       else if (rtRaw < FIRE_OFF) this.triggerFire = false;
 
-      const lt = applyDeadzone(value(PadButton.LT), TRIGGER_DEADZONE);
-      // Gas: RB, D-pad up or stick pushed up. Brake: LT, D-pad down or stick down.
+      // Left trigger = special weapon, same hysteresis.
+      const ltRaw = value(PadButton.LT);
+      const wasTriggerSpecial = this.triggerSpecial;
+      if (ltRaw >= FIRE_ON) this.triggerSpecial = true;
+      else if (ltRaw < FIRE_OFF) this.triggerSpecial = false;
+
+      // Gas: RB, D-pad up or stick pushed up. Brake: LB, D-pad down or stick down.
       const stickUp = ly < -0.5 ? Math.min(1, (-ly - 0.5) / 0.4) : 0;
       const stickDown = ly > 0.5 ? Math.min(1, (ly - 0.5) / 0.4) : 0;
       padThrottle = Math.max(down(PadButton.RB) || down(PadButton.Up) ? 1 : 0, stickUp);
-      padBrake = Math.max(lt, down(PadButton.Down) ? 1 : 0, stickDown);
+      padBrake = Math.max(down(PadButton.LB) || down(PadButton.Down) ? 1 : 0, stickDown);
 
       padFire = this.triggerFire || down(PadButton.A);
-      padSpecial = down(PadButton.B) || down(PadButton.LB);
+      padSpecial = this.triggerSpecial || down(PadButton.B);
       padFirePressed = (this.triggerFire && !wasTriggerFire) || pressed(PadButton.A);
-      padSpecialPressed = pressed(PadButton.B) || pressed(PadButton.LB);
+      padSpecialPressed = (this.triggerSpecial && !wasTriggerSpecial) || pressed(PadButton.B);
       padSwitch = pressed(PadButton.Y);
       padPause = pressed(PadButton.Start);
       padConfirm = pressed(PadButton.A) || pressed(PadButton.Start);
@@ -225,12 +230,14 @@ export class InputManager {
         padThrottle > 0 ||
         padBrake > 0 ||
         padFire ||
+        padSpecial ||
         pad.buttons.some((b) => b.pressed);
 
       this.prevPadButtons = pad.buttons.map((b) => b.pressed);
     } else {
       this.prevPadButtons = [];
       this.triggerFire = false;
+      this.triggerSpecial = false;
     }
 
     if (padActive) this.lastDevice = 'gamepad';
@@ -282,7 +289,7 @@ export class InputManager {
       case 'fire':
         return pad ? 'RT' : 'SPACE';
       case 'special':
-        return pad ? 'B' : 'K';
+        return pad ? 'LT' : 'K';
       case 'switch':
         return pad ? 'Y' : 'L';
       case 'pause':
@@ -292,7 +299,7 @@ export class InputManager {
       case 'throttle':
         return pad ? 'RB' : 'UP';
       case 'brake':
-        return pad ? 'LT' : 'DOWN';
+        return pad ? 'LB' : 'DOWN';
       case 'steer':
         return pad ? 'L-STICK' : 'ARROWS';
     }

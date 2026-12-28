@@ -86,7 +86,7 @@ export class TitleScene extends Phaser.Scene {
     this.prompt.setText(usingPad ? 'PRESS  A  TO  START' : 'PRESS  ENTER  TO  START');
     this.controls.setText(
       usingPad
-        ? 'STEER  L-STICK / D-PAD\nGAS  RB / STICK UP     BRAKE  LT\nFIRE  RT (HOLD) / A     SPECIAL  B / LB     SWITCH  Y\nPAUSE  START     DEBUG  VIEW'
+        ? 'STEER  L-STICK / D-PAD\nGAS  RB / STICK UP     BRAKE  LB / STICK DOWN\nFIRE  RT (HOLD) / A     SPECIAL  LT / B     SWITCH  Y\nPAUSE  START     DEBUG  VIEW'
         : 'STEER  ← →  or  A D\nGAS  ↑ / W     BRAKE  ↓ / S\nFIRE  SPACE     SPECIAL  K     SWITCH  L\nPAUSE  ESC     DEBUG  F1',
     );
     this.padStatus.setText(
