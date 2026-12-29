@@ -29,6 +29,7 @@ const config: Phaser.Types.Core.GameConfig = {
 };
 
 const game = new Phaser.Game(config);
+game.events.once(Phaser.Core.Events.READY, () => document.getElementById('boot')?.remove());
 
 // Handy for debugging from the browser console.
 if (import.meta.env.DEV) {

@@ -97,7 +97,7 @@ export class ControlsScene extends Phaser.Scene {
           'GAS / BRAKE  (ALSO)         L-STICK UP / DOWN',
           'PAUSE        ESC / P        MENU',
           'MENUS        ENTER / ESC    A / B',
-          'DEBUG        F1             VIEW',
+          ...(import.meta.env.DEV ? ['DEBUG        F1             VIEW'] : []),
         ].join('\n'),
         { fontFamily: FONT, fontSize: '12px', color: COLORS.uiDim, align: 'left', lineSpacing: 4 },
       )

@@ -177,7 +177,8 @@ export class GameScene extends Phaser.Scene {
     // Clamp dt so a long frame (tab switch, breakpoint) can't teleport the car.
     const dt = Math.min(delta, 50) / 1000;
 
-    if (input.debugPressed) {
+    // The debug overlay (and its spawn/cheat keys) only exists in development builds.
+    if (input.debugPressed && import.meta.env.DEV) {
       this.debugOn = !this.debugOn;
       this.debugText.setVisible(this.debugOn);
     }
