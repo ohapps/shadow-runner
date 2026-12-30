@@ -3,7 +3,8 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   // Relative asset paths so the build works from any folder or host path.
   base: './',
-  server: { port: 5173, open: false },
+  // host: true listens on the local network too, so other devices can open the dev server.
+  server: { port: 5173, open: false, host: true },
   preview: { port: 4173 },
   build: {
     target: 'es2022',
