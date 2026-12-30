@@ -1,3 +1,5 @@
+import { emptyUpgrades, sanitizeUpgrades, type UpgradeLevels } from './Upgrades';
+
 /**
  * Checkpoints. Crossing a stage's finish line records where the run can be
  * continued from: the stage to restart and the score at that moment. The
@@ -17,6 +19,8 @@ export interface Checkpoint {
   /** Run totals carried across continues. */
   takedowns: number;
   civilians: number;
+  /** Car upgrades installed so far (kept across lost cars and continues). */
+  upgrades: UpgradeLevels;
 }
 
 const KEY = 'shadow-runner.progress.v1';
@@ -27,7 +31,7 @@ export function newRunId(): string {
 
 /** Checkpoint for a brand-new run: the start of stage 1 with no score. */
 export function freshCheckpoint(): Checkpoint {
-  return { runId: newRunId(), stage: 0, score: 0, continues: 0, takedowns: 0, civilians: 0 };
+  return { runId: newRunId(), stage: 0, score: 0, continues: 0, takedowns: 0, civilians: 0, upgrades: emptyUpgrades() };
 }
 
 export function loadCheckpoint(): Checkpoint | null {
@@ -43,6 +47,7 @@ export function loadCheckpoint(): Checkpoint | null {
       continues: Math.max(0, c.continues | 0),
       takedowns: Math.max(0, c.takedowns | 0),
       civilians: Math.max(0, c.civilians | 0),
+      upgrades: sanitizeUpgrades(c.upgrades),
     };
   } catch {
     return null;

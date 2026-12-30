@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { DAMAGE, DEPTH, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y } from '../config';
 import type { InputState } from '../input/InputManager';
+import { carTexture, type UpgradeStats } from '../systems/Upgrades';
 
 /** How fast a collision shove bleeds off (px/s^2). */
 const KNOCK_DECAY = 1500;
@@ -24,6 +25,15 @@ export class PlayerCar {
   /** Armor left; the car is lost at 0. */
   armor: number = DAMAGE.maxArmor;
   maxArmor: number = DAMAGE.maxArmor;
+  /** Upgradable handling (see Upgrades.upgradeStats). */
+  maxSpeed: number = PLAYER.maxSpeed;
+  mass = 1.4;
+  ramDamageMul = 1;
+  private accelMul = 1;
+  private steerMul = 1;
+  private skidMul = 1;
+  private gripRestore = 0;
+  private carKey = 'player-car';
 
   private vx = 0;
   /** Sideways shove from collisions; decays independently of steering. */
@@ -63,7 +73,7 @@ export class PlayerCar {
 
     // ---- longitudinal ----
     if (input.throttle > 0) {
-      this.speed += PLAYER.accel * input.throttle * dt;
+      this.speed += PLAYER.accel * this.accelMul * input.throttle * dt;
     }
     if (input.brake > 0) {
       this.speed -= PLAYER.brake * input.brake * dt;
@@ -74,7 +84,7 @@ export class PlayerCar {
       const step = PLAYER.drag * dt;
       this.speed += Phaser.Math.Clamp(diff, -step, step);
     }
-    this.speed = Phaser.Math.Clamp(this.speed, PLAYER.minSpeed, PLAYER.maxSpeed);
+    this.speed = Phaser.Math.Clamp(this.speed, PLAYER.minSpeed, this.maxSpeed);
 
     // ---- lateral ----
     // Steering is a bit weaker at very low speed so the car can't strafe while stopped.
@@ -82,9 +92,10 @@ export class PlayerCar {
     const skidding = this.skidding;
     // While skidding on oil, steering barely responds and the car slides sideways.
     const steer = skidding ? input.steer * 0.25 + this.skidDir * 0.6 : input.steer;
-    const targetVx = steer * PLAYER.lateralSpeed * steerAuthority;
+    const targetVx = steer * PLAYER.lateralSpeed * this.steerMul * steerAuthority;
     // Low grip (ice, water) makes the car slower to respond and slow to stop sliding.
-    const g = this.grip;
+    // Pursuit tires give back part of the lost grip.
+    const g = this.grip + (1 - this.grip) * this.gripRestore;
     const rate = skidding
       ? PLAYER.lateralAccel * 0.5
       : input.steer !== 0
@@ -99,7 +110,7 @@ export class PlayerCar {
     this.knockVx = Math.abs(this.knockVx) <= kd ? 0 : this.knockVx - Math.sign(this.knockVx) * kd;
 
     // ---- vertical drift with speed ----
-    const speedT = (this.speed - PLAYER.cruiseSpeed) / (PLAYER.maxSpeed - PLAYER.cruiseSpeed);
+    const speedT = (this.speed - PLAYER.cruiseSpeed) / (this.maxSpeed - PLAYER.cruiseSpeed);
     const targetOffset = -Phaser.Math.Clamp(speedT, -1, 1) * PLAYER.verticalTravel;
     this.yOffset = Phaser.Math.Linear(this.yOffset, targetOffset, Math.min(1, dt * 2.5));
     s.y = PLAYER_ANCHOR_Y + this.yOffset;
@@ -107,7 +118,7 @@ export class PlayerCar {
     // Body lean in the direction of travel, plus a full spin while skidding.
     if (skidding) {
       // Exactly one full turn over the skid so it ends facing forward.
-      this.skidSpin += ((dt * Math.PI * 2) / (PLAYER.skidTime / 1000)) * this.skidDir;
+      this.skidSpin += ((dt * Math.PI * 2) / ((PLAYER.skidTime * this.skidMul) / 1000)) * this.skidDir;
     } else {
       this.skidSpin = 0;
     }
@@ -124,7 +135,7 @@ export class PlayerCar {
   setBoat(on: boolean): boolean {
     if (on === this.boat) return false;
     this.boat = on;
-    this.sprite.setTexture(on ? 'player-boat' : 'player-car');
+    this.sprite.setTexture(on ? 'player-boat' : this.carKey);
     return true;
   }
 
@@ -135,7 +146,7 @@ export class PlayerCar {
   /** Hit an oil slick: lose grip and spin for a moment. */
   skid(): void {
     if (this.status !== 'driving' || this.skidding) return;
-    this.skidUntil = this.scene.time.now + PLAYER.skidTime;
+    this.skidUntil = this.scene.time.now + PLAYER.skidTime * this.skidMul;
     this.skidDir = Math.random() < 0.5 ? -1 : 1;
     this.speed *= 0.85;
   }
@@ -144,7 +155,24 @@ export class PlayerCar {
   knock(vx: number, speedDelta = 0): void {
     if (this.status !== 'driving') return;
     this.knockVx = Phaser.Math.Clamp(this.knockVx + vx, -520, 520);
-    this.speed = Phaser.Math.Clamp(this.speed + speedDelta, PLAYER.minSpeed, PLAYER.maxSpeed);
+    this.speed = Phaser.Math.Clamp(this.speed + speedDelta, PLAYER.minSpeed, this.maxSpeed);
+  }
+
+  /** Apply upgrade stats and the matching car model. Raising max armor adds the difference. */
+  applyUpgrades(stats: UpgradeStats, mark: number): void {
+    const gained = stats.maxArmor - this.maxArmor;
+    this.maxArmor = stats.maxArmor;
+    if (gained > 0) this.armor += gained;
+    this.armor = Math.min(this.armor, this.maxArmor);
+    this.maxSpeed = PLAYER.maxSpeed * stats.speedMul;
+    this.accelMul = stats.accelMul;
+    this.steerMul = stats.steerMul;
+    this.skidMul = stats.skidMul;
+    this.gripRestore = stats.gripRestore;
+    this.mass = 1.4 * stats.massMul;
+    this.ramDamageMul = stats.ramDamageMul;
+    this.carKey = carTexture(mark);
+    if (!this.boat) this.sprite.setTexture(this.carKey);
   }
 
   /** Can a hit land right now? Collision hits also respect the cooldown. */

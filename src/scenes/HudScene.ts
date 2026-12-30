@@ -199,7 +199,7 @@ export class HudScene extends Phaser.Scene {
     // Display speed: map px/s to a plausible MPH figure (top speed 200).
     const mph = Math.round(d.speed * MPH_PER_SPEED);
     this.speedText.setText(`${mph.toString().padStart(3, '0')} MPH`);
-    this.speedBar.width = 120 * (d.speed / PLAYER.maxSpeed);
+    this.speedBar.width = 120 * Math.min(1, d.speed / PLAYER.maxSpeed);
     this.speedBar.fillColor = d.speed > PLAYER.maxSpeed * 0.85 ? 0xff5a3c : 0x3fe0ff;
     const parts: string[] = [];
     if (d.takedowns > 0) parts.push(`TAKEDOWNS ${d.takedowns}`);

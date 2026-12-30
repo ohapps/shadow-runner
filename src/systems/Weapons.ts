@@ -25,6 +25,8 @@ interface Bullet {
   w: number;
   startW: number;
   speed: number;
+  /** Sideways drift (spread shots), px/s. */
+  vx: number;
   sprite: Phaser.GameObjects.Image;
 }
 
@@ -56,6 +58,10 @@ export class Weapons {
 
   readonly ammo: Record<SpecialKind, number> = { oil: 0, smoke: 0, missile: 0 };
   selected: SpecialKind | null = null;
+
+  /** Gun upgrade level 0..3 and special-ammo multiplier (see Upgrades). */
+  gunLevel = 0;
+  cargoMul = 1;
 
   private bullets: Bullet[] = [];
   private bulletPool: Phaser.GameObjects.Image[] = [];
@@ -96,7 +102,7 @@ export class Weapons {
       kind = ORDER[this.supplyIndex % ORDER.length];
       this.supplyIndex++;
     }
-    this.ammo[kind] += SPECIALS[kind].ammo;
+    this.ammo[kind] += Math.round(SPECIALS[kind].ammo * this.cargoMul);
     if (!this.selected || this.ammo[this.selected] === 0) this.selected = kind;
     return kind;
   }
@@ -123,7 +129,7 @@ export class Weapons {
     this.specialCooldown -= dt;
 
     if (driving && input.fire && this.gunCooldown <= 0) {
-      this.gunCooldown = WEAPONS.gunInterval;
+      this.gunCooldown = WEAPONS.gunInterval * (this.gunLevel >= 2 ? 0.7 : 1);
       this.fireGun(player, pw);
     }
 
@@ -161,18 +167,32 @@ export class Weapons {
   }
 
   private fireGun(player: PlayerCar, pw: number): void {
-    this.gunSide = -this.gunSide;
-    const x = player.x + this.gunSide * 6;
     const w = pw + 26;
+    const speed = player.speed + WEAPONS.bulletSpeed;
+    if (this.gunLevel === 0) {
+      // Stock: barrels alternate.
+      this.gunSide = -this.gunSide;
+      this.addBullet(player.x + this.gunSide * 6, w, speed, 0, player.y);
+    } else {
+      // Twin: both barrels every shot. Triple spread adds a centre gun and fans the sides out.
+      const spread = this.gunLevel >= 3 ? 130 : 0;
+      this.addBullet(player.x - 6, w, speed, -spread, player.y);
+      this.addBullet(player.x + 6, w, speed, spread, player.y);
+      if (this.gunLevel >= 3) this.addBullet(player.x, w + 4, speed, 0, player.y);
+    }
+  }
+
+  private addBullet(x: number, w: number, speed: number, vx: number, y: number): void {
     const sprite = (this.bulletPool.pop() ?? this.scene.add.image(0, 0, 'player-bullet').setDepth(DEPTH.player - 1)).setVisible(true);
-    this.bullets.push({ x, w, startW: w, speed: player.speed + WEAPONS.bulletSpeed, sprite });
-    this.fx.muzzle(x, player.y - 28);
+    this.bullets.push({ x, w, startW: w, speed, vx, sprite });
+    this.fx.muzzle(x, y - 28);
   }
 
   private updateBullets(dt: number, distance: number): void {
     for (let i = this.bullets.length - 1; i >= 0; i--) {
       const b = this.bullets[i];
       b.w += b.speed * dt;
+      b.x += b.vx * dt;
       const y = Road.screenAt(b.w, distance);
       b.sprite.setPosition(b.x, y);
 

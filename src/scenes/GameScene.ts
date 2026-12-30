@@ -14,6 +14,16 @@ import { SupplyStop } from '../systems/SupplyStop';
 import { type Checkpoint, freshCheckpoint, saveCheckpoint } from '../systems/Progress';
 import { stage, stageIndexAt, stageProgress, stageStart } from '../road/stages';
 import { audio } from '../audio/Audio';
+import {
+  carMark,
+  MARK_NAMES,
+  milestonesReached,
+  pendingPicks,
+  sanitizeUpgrades,
+  upgradeStats,
+  type UpgradeLevels,
+} from '../systems/Upgrades';
+import type { UpgradeSceneData } from './UpgradeScene';
 import { Menu } from '../ui/Menu';
 import { ZONES, zoneAt, zoneIndexAt } from '../road/zones';
 import type { HudData } from './HudScene';
@@ -57,6 +67,9 @@ export class GameScene extends Phaser.Scene {
   /** Armor fraction last frame, for the "armor critical" warning. */
   private lastArmor = 1;
   private smokeTick = 0;
+  /** Installed upgrades, and upgrade milestones already announced. */
+  private upgrades!: UpgradeLevels;
+  private milestonesSeen = 0;
   private nextExtraLife = 0;
   private gameOver = false;
   private civiliansHit = 0;
@@ -118,7 +131,9 @@ export class GameScene extends Phaser.Scene {
     this.traffic = new Traffic(this, this.road, this.objects, this.fx, {
       playerHit: (cause) => {
         const collision = cause !== 'bullet' && cause !== 'bomb';
-        this.damagePlayer(DAMAGE[cause], collision);
+        const ram = cause === 'ram' || cause === 'ramHard';
+        const amount = DAMAGE[cause] * (ram ? this.player.ramDamageMul : 1);
+        if (amount > 0) this.damagePlayer(amount, collision);
       },
       destroyed: (info) => this.onDestroyed(info),
       bump: (k) => {
@@ -156,6 +171,9 @@ export class GameScene extends Phaser.Scene {
       },
     }, this.distance);
     this.weapons = new Weapons(this, this.objects, this.traffic, this.fx);
+    this.upgrades = sanitizeUpgrades(cp.upgrades);
+    this.milestonesSeen = milestonesReached(this.score);
+    this.applyUpgrades();
     this.objects.onMine = (x, w) => {
       const y = Road.screenAt(w, this.distance);
       this.fx.explosion(x, y, 0.6);
@@ -198,8 +216,8 @@ export class GameScene extends Phaser.Scene {
       [K.MINUS, 'drone'],
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
-    // Debug: T supply truck, Y fill specials, U repair armor, N next time of day, R river.
-    this.toolKeys = [K.T, K.Y, K.U, K.N, K.R, K.F].map((k) => this.input.keyboard!.addKey(k));
+    // Debug: T supply truck, Y fill specials, U repair armor, N next time of day, R river, F finish, G upgrade.
+    this.toolKeys = [K.T, K.Y, K.U, K.N, K.R, K.F, K.G].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -245,6 +263,7 @@ export class GameScene extends Phaser.Scene {
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[2])) this.player.repair(this.player.maxArmor);
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[3])) this.dayNight.skip();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[4])) this.road.forceNext('river');
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[6])) this.openUpgrades(1, () => {});
     }
 
     if (this.paused) {
@@ -301,6 +320,7 @@ export class GameScene extends Phaser.Scene {
       this.updateDamageFx();
     }
     this.checkExtraLife();
+    this.checkUpgradeMilestone();
 
     this.hud.score = this.score;
     this.hud.speed = this.player.status === 'driving' ? this.player.speed : 0;
@@ -599,6 +619,7 @@ export class GameScene extends Phaser.Scene {
       continues: this.checkpoint.continues,
       takedowns: this.takedowns,
       civilians: this.civiliansHit,
+      upgrades: { ...this.upgrades },
     };
     saveCheckpoint(this.checkpoint);
 
@@ -610,9 +631,66 @@ export class GameScene extends Phaser.Scene {
     this.game.events.emit('stage-clear', { title: `STAGE ${n} CLEAR`, lines, total });
     audio.sfx('extraLife');
     this.inputs.rumble(300, 0.3, 0.6);
-    this.time.delayedCall(4200, () => {
-      if (!this.gameOver) this.announceStage();
+    // Upgrades earned during the stage are installed once the tally has shown.
+    const picks = pendingPicks(this.score, this.upgrades);
+    this.time.delayedCall(picks > 0 ? 3600 : 4200, () => {
+      if (this.gameOver) return;
+      if (picks > 0 && this.player.status !== 'crashed') {
+        this.openUpgrades(picks, () => {
+          this.traffic.holdEnemies(3);
+          this.announceStage();
+        });
+      } else {
+        this.announceStage();
+      }
     });
+  }
+
+  /** Apply the installed upgrades to the car and weapons. */
+  private applyUpgrades(): void {
+    const stats = upgradeStats(this.upgrades);
+    this.player.applyUpgrades(stats, carMark(this.upgrades));
+    this.weapons.gunLevel = stats.gunLevel;
+    this.weapons.cargoMul = stats.cargoMul;
+  }
+
+  /** Announce when the score passes an upgrade milestone. */
+  private checkUpgradeMilestone(): void {
+    if (this.gameOver) return;
+    const reached = milestonesReached(this.score);
+    if (reached <= this.milestonesSeen) return;
+    this.milestonesSeen = reached;
+    if (pendingPicks(this.score, this.upgrades) === 0) return;
+    this.game.events.emit('hud-message', 'UPGRADE EARNED - INSTALL AT CHECKPOINT', '#ffd23f');
+    audio.sfx('extraLife');
+    this.inputs.rumble(250, 0.3, 0.7);
+  }
+
+  /** Open the pick-1-of-3 screen (pauses this scene until done). */
+  private openUpgrades(picks: number, then: () => void): void {
+    if (this.scene.isActive('Upgrade')) return;
+    audio.setEngine(false);
+    const markBefore = carMark(this.upgrades);
+    const data: UpgradeSceneData = {
+      levels: { ...this.upgrades },
+      picks,
+      onPick: (id) => {
+        this.upgrades[id] = Math.min(3, this.upgrades[id] + 1);
+        this.applyUpgrades();
+        this.checkpoint.upgrades = { ...this.upgrades };
+        // Only save if the checkpoint is a saved one (stage 2 onwards).
+        if (this.checkpoint.stage >= 1) saveCheckpoint(this.checkpoint);
+      },
+      onDone: () => {
+        const mark = carMark(this.upgrades);
+        if (mark > markBefore) {
+          this.game.events.emit('hud-message', `${MARK_NAMES[mark]} READY`, '#ffd23f');
+          this.fx.popup(this.player.x, this.player.y - 40, MARK_NAMES[mark], '#ffd23f');
+        }
+        then();
+      },
+    };
+    this.scene.launch('Upgrade', data);
   }
 
   private onDestroyed(info: { hostile: boolean; blamed: boolean; score: number; label: string; x: number; y: number }): void {
@@ -646,7 +724,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onBlur(): void {
-    if (!this.gameOver) this.setPaused(true);
+    if (!this.gameOver && !this.scene.isActive('Upgrade')) this.setPaused(true);
   }
 
   private buildPauseLayer(): void {
@@ -697,7 +775,7 @@ export class GameScene extends Phaser.Scene {
         `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
         `weapons ${this.weapons.debugText}`,
-        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U repair  N time  R river  F finish`,
+        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U repair  N time  R river  F finish  G upgrade`,
       ].join('\n'),
     );
   }

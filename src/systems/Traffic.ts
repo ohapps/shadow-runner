@@ -28,7 +28,6 @@ export interface TrafficEvents {
   truckIncoming: () => void;
 }
 
-const PLAYER_MASS = 1.4;
 
 /**
  * Owns civilian traffic, ground enemies, drones and their projectiles:
@@ -346,6 +345,7 @@ export class Traffic {
       }
 
       const mv = v.def.mass;
+      const PLAYER_MASS = player.mass;
       const total = PLAYER_MASS + mv;
       if (ox - reach < ow) {
         // Side impact: shove both apart, heavier car moves less.

@@ -37,6 +37,14 @@ bombs, Thresher blades and enemy rams cost more. Only driving off a bridge into 
 the car outright. The supply truck fully repairs the car and clearing a stage repairs half.
 You start with 3 reserve cars and earn another every 20,000 points.
 
+## Upgrades
+
+Passing score milestones (15,000, 35,000, 60,000, 100,000, then every 60,000) earns an upgrade.
+At the next checkpoint you pick 1 of 3: reinforced armor, turbo engine, gun system (twin, rapid,
+triple spread), pursuit tires, cargo hold (more special ammo) or ram plating. Each has 3 levels.
+Upgrades are kept when you lose a car and are saved with the checkpoint, and the car itself
+changes model as you install more (Runner Mk I, Mk II at 4 upgrades, Mk III at 9).
+
 ## Stages and continues
 
 The road is split into stages of about 1½ minutes, each ending at a checkpoint finish line.
