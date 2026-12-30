@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, PLAYER, PLAYER_ANCHOR_Y, TRAFFIC } from '../config';
 import { newSample, Road } from '../road/Road';
+import { stageAt } from '../road/stages';
 import type { RoadObjects } from '../road/RoadObjects';
 import type { PlayerCar } from '../entities/PlayerCar';
 import { Drone } from '../entities/Drone';
@@ -48,13 +49,16 @@ export class Traffic {
   private enemyTimer = 0;
   private wakeTick = 0;
   private grace = 0;
+  /** Where this run started (traffic start-up distances are relative to it). */
+  private origin = 0;
   private arrows: Phaser.GameObjects.Image[] = [];
   private sample = newSample();
   private ctx: VehicleContext;
   /** Checked live in wreck(): a wreck can only be blamed on a player who is still driving. */
   private player: PlayerCar | null = null;
 
-  constructor(scene: Phaser.Scene, road: Road, objects: RoadObjects, fx: Effects, events: TrafficEvents) {
+  constructor(scene: Phaser.Scene, road: Road, objects: RoadObjects, fx: Effects, events: TrafficEvents, origin = 0) {
+    this.origin = origin;
     this.scene = scene;
     this.road = road;
     this.objects = objects;
@@ -145,7 +149,8 @@ export class Traffic {
   private spawnTick(dt: number, distance: number, player: PlayerCar, difficulty: number): void {
     if (player.status !== 'driving') return;
 
-    if (distance > TRAFFIC.civilianStart) {
+    const run = distance - this.origin;
+    if (run > TRAFFIC.civilianStart) {
       this.civTimer -= dt * (0.6 + 0.4 * (player.speed / PLAYER.cruiseSpeed));
       if (this.civTimer <= 0) {
         this.civTimer = Phaser.Math.FloatBetween(TRAFFIC.civilianInterval[0], TRAFFIC.civilianInterval[1]);
@@ -154,19 +159,22 @@ export class Traffic {
     }
 
     // Supply truck: one at a time, on a timer.
-    if (distance > TRAFFIC.civilianStart && !this.vehicles.some((v) => v.kind === 'truck')) {
+    if (run > TRAFFIC.civilianStart && !this.vehicles.some((v) => v.kind === 'truck')) {
       this.truckTimer -= dt;
       if (this.truckTimer <= 0 && this.spawn('truck', distance)) {
-        this.truckTimer = Phaser.Math.FloatBetween(TRAFFIC.supplyInterval[0], TRAFFIC.supplyInterval[1]);
+        // Later stages hand out fewer trucks.
+        const scale = stageAt(distance).supplyScale;
+        this.truckTimer = Phaser.Math.FloatBetween(TRAFFIC.supplyInterval[0], TRAFFIC.supplyInterval[1]) * scale;
       }
     }
 
-    if (distance > TRAFFIC.enemyStart && this.grace <= 0) {
+    if (run > TRAFFIC.enemyStart && this.grace <= 0) {
       this.enemyTimer -= dt;
       const maxEnemies = 1 + Math.floor(difficulty * 2.5);
       if (this.enemyTimer <= 0) {
-        const lo = Phaser.Math.Linear(TRAFFIC.enemyInterval[0], TRAFFIC.enemyIntervalHard[0], difficulty);
-        const hi = Phaser.Math.Linear(TRAFFIC.enemyInterval[1], TRAFFIC.enemyIntervalHard[1], difficulty);
+        // Difficulty passes 1 in the endless stages, so keep the gaps above a floor.
+        const lo = Math.max(1, Phaser.Math.Linear(TRAFFIC.enemyInterval[0], TRAFFIC.enemyIntervalHard[0], difficulty));
+        const hi = Math.max(1.8, Phaser.Math.Linear(TRAFFIC.enemyInterval[1], TRAFFIC.enemyIntervalHard[1], difficulty));
         this.enemyTimer = Phaser.Math.FloatBetween(lo, hi);
         if (this.enemyCount < maxEnemies) this.spawn(this.pickEnemy(difficulty), distance);
       }
@@ -176,9 +184,10 @@ export class Traffic {
   private pickEnemy(d: number): EnemyKind {
     const options: Array<[EnemyKind, number]> = [
       ['rammer', 3],
-      ['gunner', d > 0.12 ? 2 : 0],
-      ['spiker', d > 0.22 ? 1.6 : 0],
-      ['drone', d > 0.32 && this.drones.length === 0 ? 1.2 : 0],
+      // Stage 2 brings gunners, stage 3 threshers, stage 4 drones (two at once when it gets wild).
+      ['gunner', d >= 0.14 ? 2 : 0],
+      ['spiker', d >= 0.3 ? 1.6 : 0],
+      ['drone', d >= 0.46 && this.drones.length < (d >= 1.4 ? 2 : 1) ? 1.2 : 0],
     ];
     const total = options.reduce((s, o) => s + o[1], 0);
     let roll = Math.random() * total;
@@ -526,6 +535,19 @@ export class Traffic {
     for (const v of this.vehicles) v.leave();
     for (const d of this.drones) d.leave();
     this.projectiles.clear();
+  }
+
+  /** Stage cleared: enemies peel off and none arrive for a few seconds. */
+  stageBreak(seconds: number): void {
+    for (const v of this.vehicles) if (v.hostile) v.leave();
+    for (const d of this.drones) d.leave();
+    this.projectiles.clear();
+    this.grace = Math.max(this.grace, seconds);
+  }
+
+  /** Quiet period with no new enemies (e.g. the start of a continued stage). */
+  holdEnemies(seconds: number): void {
+    this.grace = Math.max(this.grace, seconds);
   }
 
   /** Clear the area around a respawn point (no score either way). */

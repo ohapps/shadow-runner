@@ -16,6 +16,15 @@ export interface HudData {
   freeRun: number;
   /** Reserve cars. */
   lives: number;
+  /** 1-based stage number and 0..1 progress to its finish line. */
+  stage: number;
+  stageProgress: number;
+}
+
+export interface StageClearData {
+  title: string;
+  lines: Array<[string, number]>;
+  total: number;
 }
 
 /**
@@ -38,6 +47,9 @@ export class HudScene extends Phaser.Scene {
   private lifeIcons: Phaser.GameObjects.Image[] = [];
   private lastLives = -1;
   private lastFree = true;
+  private stageText!: Phaser.GameObjects.Text;
+  private stageBar!: Phaser.GameObjects.Rectangle;
+  private tally!: Phaser.GameObjects.Container;
 
   constructor() {
     super('Hud');
@@ -45,6 +57,22 @@ export class HudScene extends Phaser.Scene {
 
   create(): void {
     this.add.rectangle(0, 0, GAME_WIDTH, 44, 0x05070b, 0.7).setOrigin(0);
+    // Stage strip under the top bar: stage number and progress to the finish line.
+    this.add.rectangle(0, 44, GAME_WIDTH, 14, 0x05070b, 0.55).setOrigin(0);
+    this.stageText = this.add.text(8, 45, 'STAGE 1', { fontFamily: FONT, fontSize: '11px', fontStyle: 'bold', color: COLORS.uiAccent });
+    const barX = 76;
+    const barW = GAME_WIDTH - barX - 30;
+    this.add.rectangle(barX, 49, barW, 4, 0x1b2430).setOrigin(0);
+    this.stageBar = this.add.rectangle(barX, 49, 0, 4, 0x3fe0ff).setOrigin(0);
+    // Chequered flag marker at the end of the bar.
+    const flag = this.add.graphics();
+    for (let i = 0; i < 4; i++) {
+      for (let j = 0; j < 3; j++) {
+        flag.fillStyle((i + j) % 2 === 0 ? 0xffffff : 0x111111);
+        flag.fillRect(barX + barW + 6 + i * 3, 46 + j * 3, 3, 3);
+      }
+    }
+    this.tally = this.add.container(GAME_WIDTH / 2, 250).setVisible(false);
 
     this.scoreText = this.add.text(12, 8, 'SCORE 000000', {
       fontFamily: FONT,
@@ -101,9 +129,11 @@ export class HudScene extends Phaser.Scene {
 
     this.game.events.on('hud', this.onHud, this);
     this.game.events.on('hud-message', this.onMessage, this);
+    this.game.events.on('stage-clear', this.onStageClear, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.game.events.off('hud', this.onHud, this);
       this.game.events.off('hud-message', this.onMessage, this);
+      this.game.events.off('stage-clear', this.onStageClear, this);
     });
   }
 
@@ -114,7 +144,49 @@ export class HudScene extends Phaser.Scene {
     this.tweens.add({ targets: this.message, alpha: 0, delay: hold, duration: 500 });
   }
 
+  /** Stage-clear tally: lines count in one by one, then the panel fades. */
+  private onStageClear(d: StageClearData): void {
+    const t = this.tally;
+    this.tweens.killTweensOf(t);
+    t.removeAll(true);
+    const rowH = 22;
+    const height = 74 + d.lines.length * rowH + 34;
+    t.add(this.add.rectangle(0, 0, 330, height, 0x05070b, 0.85).setOrigin(0.5, 0).setStrokeStyle(2, 0x3fe0ff, 0.8));
+    t.add(
+      this.add
+        .text(0, 14, d.title, { fontFamily: FONT, fontSize: '26px', fontStyle: 'bold', color: '#3fff8a', stroke: '#000000', strokeThickness: 4 })
+        .setOrigin(0.5, 0),
+    );
+    d.lines.forEach(([label, value], i) => {
+      const row = this.add
+        .text(0, 60 + i * rowH, `${label.padEnd(18)}${('+' + value.toLocaleString('en-US')).padStart(8)}`, {
+          fontFamily: FONT,
+          fontSize: '15px',
+          color: COLORS.ui,
+        })
+        .setOrigin(0.5, 0)
+        .setAlpha(0);
+      t.add(row);
+      this.tweens.add({ targets: row, alpha: 1, delay: 300 + i * 280, duration: 150 });
+    });
+    const total = this.add
+      .text(0, 66 + d.lines.length * rowH, `${'TOTAL'.padEnd(18)}${('+' + d.total.toLocaleString('en-US')).padStart(8)}`, {
+        fontFamily: FONT,
+        fontSize: '16px',
+        fontStyle: 'bold',
+        color: '#ffd23f',
+      })
+      .setOrigin(0.5, 0)
+      .setAlpha(0);
+    t.add(total);
+    this.tweens.add({ targets: total, alpha: 1, delay: 300 + d.lines.length * 280 + 150, duration: 200 });
+    t.setVisible(true).setAlpha(1);
+    this.tweens.add({ targets: t, alpha: 0, delay: 3800, duration: 400, onComplete: () => t.setVisible(false) });
+  }
+
   private onHud(d: HudData): void {
+    this.stageText.setText(`STAGE ${d.stage}`);
+    this.stageBar.width = (GAME_WIDTH - 76 - 30) * Math.min(1, d.stageProgress);
     this.scoreText.setText(`SCORE ${Math.floor(d.score).toString().padStart(6, '0')}`);
     // Display speed: map px/s to a plausible MPH figure (top speed 200).
     const mph = Math.round(d.speed * MPH_PER_SPEED);

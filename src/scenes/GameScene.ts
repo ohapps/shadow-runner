@@ -11,9 +11,11 @@ import { Traffic, type SpawnKind } from '../systems/Traffic';
 import { SPECIALS, Weapons } from '../systems/Weapons';
 import { DayNight } from '../systems/DayNight';
 import { SupplyStop } from '../systems/SupplyStop';
+import { type Checkpoint, freshCheckpoint, saveCheckpoint } from '../systems/Progress';
+import { stage, stageIndexAt, stageProgress, stageStart } from '../road/stages';
 import { audio } from '../audio/Audio';
 import { Menu } from '../ui/Menu';
-import { ZONE_LENGTH, ZONES, zoneAt, zoneIndexAt } from '../road/zones';
+import { ZONES, zoneAt, zoneIndexAt } from '../road/zones';
 import type { HudData } from './HudScene';
 
 const FONT = '"Courier New", monospace';
@@ -31,8 +33,15 @@ export class GameScene extends Phaser.Scene {
   private dayNight!: DayNight;
   /** Supply-truck cutscene in progress, if any. */
   private supplyStop: SupplyStop | null = null;
+  /** Where a continue restarts this run: the start of the current stage. */
+  private checkpoint!: Checkpoint;
+  /** 0-based stage the player is on. */
+  private stageIndex = 0;
+  /** Per-stage stats for the clear bonus. */
+  private stageTime = 0;
+  private stageCarsLost = 0;
+  private stageCivilians = 0;
   /** Which zone stretch the player is in (counts up; zone = n % ZONES.length). */
-  private zoneNum = 0;
   private wakeTick = 0;
   private toolKeys: Phaser.Input.Keyboard.Key[] = [];
   private spawnKeys: Array<[Phaser.Input.Keyboard.Key, SpawnKind]> = [];
@@ -67,32 +76,41 @@ export class GameScene extends Phaser.Scene {
     specialHint: '',
     freeRun: 0,
     lives: 0,
+    stage: 1,
+    stageProgress: 0,
   };
 
   constructor() {
     super('Game');
   }
 
-  create(): void {
-    this.distance = 0;
+  /** `checkpoint` continues a run from the start of a stage; omit it for a new game. */
+  create(data?: { checkpoint?: Checkpoint }): void {
+    const cp = data?.checkpoint ?? freshCheckpoint();
+    const continuing = !!data?.checkpoint;
+    this.checkpoint = { ...cp };
+    this.stageIndex = cp.stage;
+    this.distance = stageStart(cp.stage);
     this.supplyStop = null;
-    this.score = 0;
+    this.score = cp.score;
     this.crashes = 0;
-    this.takedowns = 0;
+    this.takedowns = cp.takedowns;
     this.paused = false;
     // The scene clock's paused flag survives a restart; make sure it's running.
     this.time.paused = false;
-    this.freeRun = RULES.freeRunTime;
+    // The free run is for the very start of a new game only.
+    this.freeRun = continuing ? 0 : RULES.freeRunTime;
     this.lives = RULES.startLives;
-    this.nextExtraLife = RULES.extraLifeEvery;
+    this.nextExtraLife = (Math.floor(cp.score / RULES.extraLifeEvery) + 1) * RULES.extraLifeEvery;
     this.gameOver = false;
-    this.civiliansHit = 0;
+    this.civiliansHit = cp.civilians;
+    this.resetStageStats();
 
     this.inputs = new InputManager(this);
     this.inputs.setDisconnectHandler(() => this.setPaused(true));
 
     const seed = Math.random() * 1000;
-    this.road = new Road(this, seed);
+    this.road = new Road(this, seed, this.distance);
     this.scenery = new Scenery(this, this.road, seed.toString());
     this.objects = new RoadObjects(this, this.road);
     this.player = new PlayerCar(this, GAME_WIDTH / 2);
@@ -133,15 +151,15 @@ export class GameScene extends Phaser.Scene {
         this.game.events.emit('hud-message', 'SUPPLY TRUCK AHEAD', '#3fff8a');
         audio.sfx('alert');
       },
-    });
+    }, this.distance);
     this.weapons = new Weapons(this, this.objects, this.traffic, this.fx);
     this.objects.onMine = (x, w) => {
       const y = Road.screenAt(w, this.distance);
       this.fx.explosion(x, y, 0.6);
       this.fx.splash(x, y, 1.3);
     };
-    this.zoneNum = 0;
     this.dayNight = new DayNight(this);
+    this.dayNight.setTime(stage(this.stageIndex).time, true);
     this.dayNight.onPhase = (phase) => {
       if (phase === 'dusk') this.game.events.emit('hud-message', 'SUNDOWN - HEADLIGHTS ON', '#ffb13b');
       else if (phase === 'dawn') this.game.events.emit('hud-message', 'DAYBREAK', '#ffd23f');
@@ -149,7 +167,7 @@ export class GameScene extends Phaser.Scene {
 
     this.buildPauseLayer();
     this.debugText = this.add
-      .text(8, 52, '', {
+      .text(8, 62, '', {
         fontFamily: FONT,
         fontSize: '11px',
         color: '#9cff9c',
@@ -172,7 +190,7 @@ export class GameScene extends Phaser.Scene {
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
     // Debug: T supply truck, Y fill specials, U end free run, N next time of day, R river.
-    this.toolKeys = [K.T, K.Y, K.U, K.N, K.R].map((k) => this.input.keyboard!.addKey(k));
+    this.toolKeys = [K.T, K.Y, K.U, K.N, K.R, K.F].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -184,6 +202,9 @@ export class GameScene extends Phaser.Scene {
     this.events.on(Phaser.Scenes.Events.RESUME, () => (this.menuWait = 8));
     audio.music('drive');
     audio.muffle(0);
+
+    if (continuing) this.traffic.holdEnemies(6);
+    this.time.delayedCall(500, () => this.announceStage(continuing ? 'CONTINUE - ' : ''));
 
     // Pause automatically if the tab loses focus.
     this.game.events.on(Phaser.Core.Events.BLUR, this.onBlur, this);
@@ -209,6 +230,8 @@ export class GameScene extends Phaser.Scene {
         if (Phaser.Input.Keyboard.JustDown(key)) this.traffic.spawn(kind, this.distance);
       }
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[0])) this.traffic.spawn('truck', this.distance);
+      // F: jump to just before this stage's finish line.
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[5]) && this.player.status === 'driving') this.jumpToFinish();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[1])) this.weapons.fillAll();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[2]) && this.freeRun > 0) this.freeRun = 0.001;
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[3])) this.dayNight.skip();
@@ -252,6 +275,7 @@ export class GameScene extends Phaser.Scene {
     this.checkRoadEdge();
     this.checkHazards();
     this.updateBoat();
+    this.updateStage(dt);
     if (this.player.status === 'driving') this.dayNight.advance(dt);
     const loading = this.player.status === 'loading';
     audio.setEngine(
@@ -283,6 +307,8 @@ export class GameScene extends Phaser.Scene {
     this.hud.takedowns = this.takedowns;
     this.hud.freeRun = this.freeRun;
     this.hud.lives = this.lives;
+    this.hud.stage = this.stageIndex + 1;
+    this.hud.stageProgress = stageProgress(Road.worldAt(PLAYER_ANCHOR_Y, this.distance));
     this.hud.special = this.weapons.specialText;
     this.hud.specialHint =
       this.weapons.availableCount > 1
@@ -301,12 +327,7 @@ export class GameScene extends Phaser.Scene {
     const onWater = this.road.sample(w).surface === 'water';
     p.grip = onWater ? 0.45 : zone.grip;
 
-    const n = Math.floor(Math.max(0, w) / ZONE_LENGTH);
-    if (n !== this.zoneNum) {
-      this.zoneNum = n;
-      const hint = zone.grip < 0.7 ? ' - ICY ROADS' : '';
-      this.game.events.emit('hud-message', `ENTERING ${zone.name}${hint}`, '#e6f1ff', 2200);
-    }
+    // Terrain changes with the stage; the stage banner announces it.
   }
 
   /** Car ⇄ boat when crossing onto or off the river. */
@@ -391,6 +412,7 @@ export class GameScene extends Phaser.Scene {
         return;
       }
       this.lives--;
+      this.stageCarsLost++;
       const lostSpecials = this.weapons.dropSpecials();
       const left = this.lives === 0 ? 'LAST CAR' : `${this.lives} CAR${this.lives === 1 ? '' : 'S'} LEFT`;
       this.game.events.emit('hud-message', lostSpecials ? `${left} - SPECIALS LOST` : left, '#ff8a5a');
@@ -428,7 +450,79 @@ export class GameScene extends Phaser.Scene {
         miles: this.distance * MILES_PER_PX,
         takedowns: this.takedowns,
         civilians: this.civiliansHit,
+        stage: this.stageIndex + 1,
+        checkpoint: this.checkpoint,
       });
+    });
+  }
+
+  /** Debug: skip ahead to shortly before the current stage's finish line. */
+  private jumpToFinish(): void {
+    const target = stageStart(this.stageIndex + 1) - 1500 - (PLAYER_ANCHOR_Y - this.player.y);
+    if (target <= this.distance) return;
+    this.distance = target;
+    this.road.update(this.distance);
+    this.objects.clearNear(Road.worldAt(this.player.y, this.distance), 400, 1600);
+    this.traffic.clearForRespawn(this.distance);
+    const w = Road.worldAt(this.player.y, this.distance);
+    this.player.sprite.x = this.road.safeX(this.player.x, w);
+  }
+
+  private resetStageStats(): void {
+    this.stageTime = 0;
+    this.stageCarsLost = 0;
+    this.stageCivilians = 0;
+  }
+
+  /** "STAGE 4 - VALLEY NIGHTFALL" (plus an ice warning in the snow). */
+  private announceStage(prefix = ''): void {
+    const s = stage(this.stageIndex);
+    const icy = ZONES[s.zone % ZONES.length].grip < 0.7 ? '\nICY ROADS' : '';
+    const endless = this.stageIndex >= 6 ? '\nNO WAY BACK - IT ONLY GETS WORSE' : '';
+    this.game.events.emit('hud-message', `${prefix}STAGE ${s.number}\n${s.name}${icy}${endless}`, '#e6f1ff', 2600);
+  }
+
+  /** Time the stage and spot the player crossing its finish line. */
+  private updateStage(dt: number): void {
+    if (this.gameOver) return;
+    this.stageTime += dt;
+    if (this.player.status !== 'driving' && this.player.status !== 'loading') return;
+    const w = Road.worldAt(this.player.y, this.distance);
+    if (stageIndexAt(w) > this.stageIndex) this.clearStage();
+  }
+
+  /** Finish line crossed: bonuses, checkpoint, then the next stage. */
+  private clearStage(): void {
+    const cleared = stage(this.stageIndex);
+    const n = cleared.number;
+    const secs = Math.floor(this.stageTime);
+    const lines: Array<[string, number]> = [['STAGE BONUS', 1000 * n]];
+    if (this.stageCarsLost === 0) lines.push(['NO CARS LOST', 1000 * n]);
+    if (this.stageCivilians === 0) lines.push(['NO CIVILIANS HIT', 500 * n]);
+    const timeBonus = Math.max(0, 120 - secs) * 10 * n;
+    if (timeBonus > 0) lines.push([`TIME ${Math.floor(secs / 60)}:${(secs % 60).toString().padStart(2, '0')}`, timeBonus]);
+    const total = lines.reduce((a, [, v]) => a + v, 0);
+    this.score += total;
+
+    this.stageIndex++;
+    this.checkpoint = {
+      runId: this.checkpoint.runId,
+      stage: this.stageIndex,
+      score: Math.floor(this.score),
+      continues: this.checkpoint.continues,
+      takedowns: this.takedowns,
+      civilians: this.civiliansHit,
+    };
+    saveCheckpoint(this.checkpoint);
+
+    this.traffic.stageBreak(6);
+    this.dayNight.setTime(stage(this.stageIndex).time);
+    this.resetStageStats();
+    this.game.events.emit('stage-clear', { title: `STAGE ${n} CLEAR`, lines, total });
+    audio.sfx('extraLife');
+    this.inputs.rumble(300, 0.3, 0.6);
+    this.time.delayedCall(4200, () => {
+      if (!this.gameOver) this.announceStage();
     });
   }
 
@@ -441,6 +535,7 @@ export class GameScene extends Phaser.Scene {
       this.fx.popup(info.x, info.y - 20, `${info.label} +${info.score}`, COLORS.uiAccent);
     } else if (info.blamed) {
       this.civiliansHit++;
+      this.stageCivilians++;
       this.score = Math.max(0, this.score - TRAFFIC.civilianPenalty);
       this.fx.popup(info.x, info.y - 20, `CIVILIAN -${TRAFFIC.civilianPenalty}`, '#ff5a4a');
     }
@@ -513,7 +608,7 @@ export class GameScene extends Phaser.Scene {
         `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
         `weapons ${this.weapons.debugText}`,
-        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U free run  N time  R river`,
+        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U free run  N time  R river  F finish`,
       ].join('\n'),
     );
   }

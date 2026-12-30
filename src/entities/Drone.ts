@@ -69,7 +69,7 @@ export class Drone {
         if (this.dropTimer <= 0 && this.bombsLeft > 0) {
           ctx.dropBomb(this.x, this.y);
           this.bombsLeft--;
-          this.dropTimer = Phaser.Math.Linear(2.1, 1.3, ctx.difficulty);
+          this.dropTimer = Math.max(0.6, Phaser.Math.Linear(2.1, 1.3, ctx.difficulty));
         }
         if (this.bombsLeft <= 0 && this.dropTimer <= 0.6) this.leave();
         break;

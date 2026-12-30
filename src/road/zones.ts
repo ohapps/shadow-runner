@@ -1,3 +1,5 @@
+import { STAGE_LENGTH, stage, stageIndexAt } from './stages';
+
 /**
  * Terrain zones (Phase 6). The world cycles through themed regions; each
  * changes the ground colours, roadside scenery and how much grip the tyres
@@ -46,13 +48,13 @@ export const ZONES: Zone[] = [
   },
 ];
 
-/** World length of each zone. */
-export const ZONE_LENGTH = 20000;
+/** Each stage is one zone. */
+export const ZONE_LENGTH = STAGE_LENGTH;
 /** Width of the dithered band where one zone turns into the next. */
 const BLEND = 360;
 
 export function zoneIndexAt(w: number): number {
-  return Math.floor(Math.max(0, w) / ZONE_LENGTH) % ZONES.length;
+  return stage(stageIndexAt(w)).zone % ZONES.length;
 }
 
 export function zoneAt(w: number): Zone {

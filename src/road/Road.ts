@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, PLAYER_ANCHOR_Y, ROAD } from '../config';
 import {
   buildPiece,
+  buildStraight,
   chooseKind,
   type Piece,
   type PieceKind,
@@ -11,6 +12,7 @@ import {
   smoothstep,
 } from './pieces';
 import { zoneForStrip } from './zones';
+import { difficultyAt, FINISH_RUN_IN, FINISH_RUN_OUT, STAGE_LENGTH, stageEnd, stageIndexAt } from './stages';
 
 /** What the drivable span is made of. */
 export type Surface = 'road' | 'ramp' | 'water';
@@ -56,8 +58,6 @@ export function newSample(): RoadSample {
 
 /** How far ahead of the top of the screen pieces are generated. */
 const LOOKAHEAD = 1600;
-/** Difficulty approaches 1 with this world-distance time constant (63% at this distance). */
-const DIFFICULTY_SCALE = 45000;
 
 /**
  * Chunk-based road. Pieces are generated lazily ahead of the camera and
@@ -76,20 +76,35 @@ export class Road {
   private out = newSample();
   private scratch = newSample();
 
-  constructor(scene: Phaser.Scene, seed: number | string = Math.random() * 1000) {
+  private banner: Phaser.GameObjects.Graphics;
+  private bannerTexts: Phaser.GameObjects.Text[] = [];
+
+  /** `startW` is where the run begins (0, or the start of a stage when continuing). */
+  constructor(scene: Phaser.Scene, seed: number | string = Math.random() * 1000, startW = 0) {
     this.rng = new Phaser.Math.RandomDataGenerator([String(seed)]);
     this.gfx = scene.add.graphics().setDepth(DEPTH.ground);
+    // Finish-line gantries hang over the cars.
+    this.banner = scene.add.graphics().setDepth(DEPTH.player + 1);
+    for (let i = 0; i < 2; i++) {
+      this.bannerTexts.push(
+        scene.add
+          .text(0, 0, '', { fontFamily: '"Courier New", monospace', fontSize: '13px', fontStyle: 'bold', color: '#ffffff' })
+          .setOrigin(0.5)
+          .setDepth(DEPTH.player + 2)
+          .setVisible(false),
+      );
+    }
 
     // Opening straight so the player can get going.
     const startState: RoadState = { center: GAME_WIDTH / 2, halfWidth: 150 };
     this.pieces.push({
       kind: 'straight',
-      start: -GAME_HEIGHT,
+      start: startW - GAME_HEIGHT,
       length: GAME_HEIGHT + ROAD.straightStart,
       from: startState,
       to: { ...startState },
     });
-    this.ensure(Road.worldAt(0, 0));
+    this.ensure(Road.worldAt(0, startW));
   }
 
   static worldAt(screenY: number, distance: number): number {
@@ -100,9 +115,9 @@ export class Road {
     return PLAYER_ANCHOR_Y - (world - distance);
   }
 
+  /** Difficulty at world position w, set by the stage (see stages.ts). */
   static difficultyAt(w: number): number {
-    // Keeps rising for the whole run: ~0.5 after 30k, ~0.8 after 72k, ~0.93 after 120k.
-    return w <= 0 ? 0 : 1 - Math.exp(-w / DIFFICULTY_SCALE);
+    return difficultyAt(w);
   }
 
   /** Queue a piece kind to be generated next (debug). */
@@ -130,9 +145,22 @@ export class Road {
     let last = this.pieces[this.pieces.length - 1];
     while (last.start + last.length < untilW) {
       const start = last.start + last.length;
+      // Every stage ends at a finish line on plain straight road.
+      const finish = stageEnd(stageIndexAt(start));
+      const room = finish - FINISH_RUN_IN - start;
       const difficulty = Road.difficultyAt(start);
-      const kind = this.forced.shift() ?? chooseKind(this.rng, difficulty, last.kind, start);
-      last = buildPiece(kind, start, last.to, this.rng, difficulty, this.pendingObjects);
+      const forced = this.forced.shift();
+      const kind = forced ?? chooseKind(this.rng, difficulty, last.kind);
+      const objects: RoadObjectSpec[] = [];
+      let piece = room > 0 ? buildPiece(kind, start, last.to, this.rng, difficulty, objects) : null;
+      if (piece && piece.length <= room) {
+        this.pendingObjects.push(...objects);
+      } else {
+        // Doesn't fit before the finish: straight road through the line and a bit beyond.
+        if (forced) this.forced.unshift(forced);
+        piece = buildStraight(start, last.to, finish - start + FINISH_RUN_OUT);
+      }
+      last = piece;
       this.pieces.push(last);
     }
   }
@@ -348,6 +376,48 @@ export class Road {
         }
       }
     }
+    this.drawFinishLines(distance);
+  }
+
+  /** Checkered finish lines and their overhead gantries at stage boundaries. */
+  private drawFinishLines(distance: number): void {
+    const b = this.banner;
+    b.clear();
+    this.bannerTexts.forEach((t) => t.setVisible(false));
+    const top = Road.worldAt(-60, distance);
+    const bottom = Road.worldAt(GAME_HEIGHT + 60, distance);
+    let used = 0;
+    for (let k = Math.max(1, Math.ceil(bottom / STAGE_LENGTH)); k * STAGE_LENGTH <= top; k++) {
+      const w = k * STAGE_LENGTH;
+      const y = Road.screenAt(w, distance);
+      const r = this.sample(w, this.scratch);
+      const sq = 8;
+      // Checkered line across the road (two rows).
+      for (let i = 0; i < r.count; i++) {
+        const s = r.spans[i];
+        for (let x = s.left, n = 0; x < s.right; x += sq, n++) {
+          const wSq = Math.min(sq, s.right - x);
+          this.gfx.fillStyle(n % 2 === 0 ? 0xffffff : 0x111111);
+          this.gfx.fillRect(x, y - sq, wSq, sq);
+          this.gfx.fillStyle(n % 2 === 0 ? 0x111111 : 0xffffff);
+          this.gfx.fillRect(x, y, wSq, sq);
+        }
+      }
+      // Gantry: posts beyond the curbs and a banner across the road.
+      const left = r.outerLeft - ROAD.shoulder - 14;
+      const right = r.outerRight + ROAD.shoulder + 14;
+      const by = y - 46;
+      b.fillStyle(0x3a3f4b);
+      b.fillRect(left - 4, by - 4, 8, 50);
+      b.fillRect(right - 4, by - 4, 8, 50);
+      b.fillStyle(0x0b0d12, 0.92);
+      b.fillRect(left, by - 9, right - left, 18);
+      b.fillStyle(0x3fe0ff);
+      b.fillRect(left, by - 9, right - left, 2);
+      b.fillRect(left, by + 7, right - left, 2);
+      const t = this.bannerTexts[used++];
+      if (t) t.setText(`CHECKPOINT  -  STAGE ${k + 1}`).setPosition((left + right) / 2, by).setVisible(true);
+    }
   }
 
   /** One strip of river: water with drifting ripples and sandy banks. */
@@ -377,6 +447,8 @@ export class Road {
 
   destroy(): void {
     this.gfx.destroy();
+    this.banner.destroy();
+    this.bannerTexts.forEach((t) => t.destroy());
   }
 }
 

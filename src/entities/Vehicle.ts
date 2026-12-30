@@ -560,7 +560,7 @@ export class Vehicle {
       this.fireTimer = 0.14;
     } else {
       this.attacks++;
-      this.fireTimer = Phaser.Math.Linear(1.9, 1.2, ctx.difficulty);
+      this.fireTimer = Math.max(0.5, Phaser.Math.Linear(1.9, 1.2, ctx.difficulty));
     }
   }
 }

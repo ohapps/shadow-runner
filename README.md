@@ -29,6 +29,20 @@ Settings, bindings and high scores are saved in the browser (localStorage).
 
 Browsers only allow sound after the first key press or click, so press a key or click once on the title screen.
 
+## Stages and continues
+
+The road is split into stages of about 1½ minutes, each ending at a checkpoint finish line.
+Crossing it pays a stage bonus (more for losing no cars, hitting no civilians, and a fast time)
+and saves a checkpoint: the next stage and your score at that moment.
+
+- Lose your last car and you get a 10-second **CONTINUE?** countdown. Continuing restarts the
+  checkpoint stage with the score you had there and a fresh set of cars.
+- The title screen offers **CONTINUE – STAGE N** even after the browser is closed.
+- The high-score table shows the stage reached and how many continues the run used. A continued
+  run updates its own entry instead of adding a new one.
+- Stages 1–6 introduce the road features and enemies in turn. From stage 7 the game is endless and
+  difficulty keeps climbing until surviving is nearly impossible.
+
 ## Build
 
 ```bash

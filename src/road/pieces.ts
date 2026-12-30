@@ -56,18 +56,25 @@ interface PieceDef {
   /** Is this a "feature" piece that shouldn't follow another feature? */
   special: boolean;
   sign?: RoadObjectKind;
-  /** Not generated before this world distance. */
-  minStart?: number;
+  /** Not generated below this difficulty (so stages introduce features in order). */
+  minDifficulty?: number;
 }
 
 export const PIECE_DEFS: Record<PieceKind, PieceDef> = {
   straight: { length: [500, 1100], weight: (d) => 3 - 1.5 * d, special: false },
   curve: { length: [700, 1400], weight: () => 3, special: false },
-  narrows: { length: [900, 1400], weight: (d) => 0.6 + 1.4 * d, special: true, sign: 'sign-narrows' },
-  fork: { length: [1300, 1900], weight: (d) => 0.8 + 1.0 * d, special: true, sign: 'sign-fork' },
-  bridge: { length: [1100, 1600], weight: (d) => 0.5 + 0.7 * d, special: true, sign: 'sign-bridge' },
-  construction: { length: [1100, 1400], weight: (d) => 0.3 + 1.2 * d, special: true, sign: 'sign-work' },
-  river: { length: [3600, 5200], weight: (d) => 0.35 + 0.6 * d, special: true, sign: 'sign-river', minStart: 7000 },
+  // Stage 2 adds forks and bridges, stage 3 narrows, stage 4 rivers, stage 5 construction.
+  narrows: { length: [900, 1400], weight: (d) => 0.6 + 1.4 * d, special: true, sign: 'sign-narrows', minDifficulty: 0.3 },
+  fork: { length: [1300, 1900], weight: (d) => 0.8 + 1.0 * d, special: true, sign: 'sign-fork', minDifficulty: 0.14 },
+  bridge: { length: [1100, 1600], weight: (d) => 0.5 + 0.7 * d, special: true, sign: 'sign-bridge', minDifficulty: 0.14 },
+  construction: {
+    length: [1100, 1400],
+    weight: (d) => 0.3 + 1.2 * d,
+    special: true,
+    sign: 'sign-work',
+    minDifficulty: 0.64,
+  },
+  river: { length: [3600, 5200], weight: (d) => 0.35 + 0.6 * d, special: true, sign: 'sign-river', minDifficulty: 0.46 },
 };
 
 /** Shape constants for feature pieces. */
@@ -96,14 +103,14 @@ export function chooseKind(
   rng: Phaser.Math.RandomDataGenerator,
   difficulty: number,
   previous: PieceKind | null,
-  start = Infinity,
 ): PieceKind {
   const prevSpecial = previous ? PIECE_DEFS[previous].special : true;
   let total = 0;
   const weights = PIECE_KINDS.map((k) => {
     const def = PIECE_DEFS[k];
-    // Never two features in a row: give the player a breather.
-    const blocked = (def.special && prevSpecial) || start < (def.minStart ?? 0);
+    // Never two features in a row (a breather) - until the endless stages get brutal.
+    const breather = def.special && prevSpecial && difficulty < 1.5;
+    const blocked = breather || difficulty < (def.minDifficulty ?? 0);
     const w = blocked ? 0 : Math.max(0, def.weight(difficulty));
     total += w;
     return w;
@@ -193,8 +200,8 @@ export function buildPiece(
     addClosure(out, startB, rowsPer, rowGap, first === 'left' ? 'right' : 'left');
   }
 
-  // Random oil patches on ordinary road, more likely as difficulty rises.
-  if ((kind === 'straight' || kind === 'curve') && rng.frac() < 0.15 + 0.4 * difficulty) {
+  // Random oil patches on ordinary road from stage 2, more likely as difficulty rises.
+  if ((kind === 'straight' || kind === 'curve') && difficulty >= 0.14 && rng.frac() < Math.min(0.9, 0.15 + 0.4 * difficulty)) {
     const n = rng.between(1, 2);
     for (let i = 0; i < n; i++) {
       out.push({ kind: 'oil', w: start + rng.realInRange(0.2, 0.85) * length, frac: rng.realInRange(0.15, 0.85) });
@@ -202,6 +209,11 @@ export function buildPiece(
   }
 
   return { kind, start, length, from, to, river };
+}
+
+/** Plain straight road of an exact length that keeps the current shape (finish-line run-up). */
+export function buildStraight(start: number, from: RoadState, length: number): Piece {
+  return { kind: 'straight', start, length, from, to: { ...from } };
 }
 
 function addClosure(out: RoadObjectSpec[], w0: number, rows: number, gap: number, side: 'left' | 'right'): void {

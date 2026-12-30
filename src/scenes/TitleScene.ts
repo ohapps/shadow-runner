@@ -3,7 +3,8 @@ import { COLORS, GAME_HEIGHT, GAME_WIDTH } from '../config';
 import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
 import { loadScores } from '../systems/HighScores';
-import { formatRow } from './GameOverScene';
+import { scoreRow, TABLE_HEADER } from './GameOverScene';
+import { type Checkpoint, loadCheckpoint } from '../systems/Progress';
 import { audio } from '../audio/Audio';
 import { Menu } from '../ui/Menu';
 
@@ -54,15 +55,21 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(60);
 
+    const checkpoint = loadCheckpoint();
+
     // Top five from the saved table.
     const scores = loadScores().slice(0, 5);
     this.add
       .text(GAME_WIDTH / 2, 322, 'TOP AGENTS', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: COLORS.uiAccent })
       .setOrigin(0.5)
       .setDepth(60);
+    this.add
+      .text(GAME_WIDTH / 2, 338, TABLE_HEADER, { fontFamily: FONT, fontSize: '11px', color: COLORS.uiDim })
+      .setOrigin(0.5)
+      .setDepth(60);
     scores.forEach((e, i) => {
       this.add
-        .text(GAME_WIDTH / 2, 342 + i * 18, formatRow(`${i + 1}`, e.name, e.score.toLocaleString('en-US'), e.miles.toFixed(1)), {
+        .text(GAME_WIDTH / 2, 354 + i * 17, scoreRow(i, e), {
           fontFamily: FONT,
           fontSize: '13px',
           color: i === 0 ? COLORS.ui : COLORS.uiDim,
@@ -74,15 +81,33 @@ export class TitleScene extends Phaser.Scene {
     this.menu = new Menu(
       this,
       GAME_WIDTH / 2,
-      480,
+      474,
       [
-        { label: () => 'START MISSION', select: () => this.startGame() },
+        ...(checkpoint
+          ? [
+              {
+                label: () => `CONTINUE  STAGE ${checkpoint.stage + 1}`,
+                select: () => this.startGame({ ...checkpoint, continues: checkpoint.continues + 1 }),
+              },
+            ]
+          : []),
+        { label: () => (checkpoint ? 'NEW GAME' : 'START MISSION'), select: () => this.startGame() },
         { label: () => 'CONTROLS', select: () => this.scene.launch('Controls', { from: 'Title' }) },
         { label: () => 'SETTINGS', select: () => this.scene.launch('Settings', { from: 'Title' }) },
       ],
-      44,
+      checkpoint ? 38 : 44,
       22,
     );
+    if (checkpoint) {
+      this.add
+        .text(GAME_WIDTH / 2, 474 + 19, `SCORE ${checkpoint.score.toLocaleString('en-US')}`, {
+          fontFamily: FONT,
+          fontSize: '11px',
+          color: COLORS.uiDim,
+        })
+        .setOrigin(0.5)
+        .setDepth(60);
+    }
     this.menu.container.setDepth(60);
 
     this.prompt = this.add
@@ -138,8 +163,9 @@ export class TitleScene extends Phaser.Scene {
     if (this.time.now > this.readyAt) this.menu.update(s);
   }
 
-  private startGame(): void {
+  /** New run, or continue from a checkpoint. */
+  private startGame(from?: Checkpoint): void {
     if (!this.scene.isActive()) return;
-    this.scene.start('Game');
+    this.scene.start('Game', from ? { checkpoint: from } : {});
   }
 }

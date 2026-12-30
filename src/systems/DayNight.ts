@@ -62,6 +62,30 @@ export class DayNight {
     return this.alpha / NIGHT.alpha;
   }
 
+  /**
+   * Set the time of day for the start of a stage. With `immediate` (start of
+   * a run) the clock jumps straight there; otherwise it moves to the nearest
+   * transition so the sky changes smoothly (e.g. night -> dawn -> day).
+   */
+  setTime(target: 'day' | 'dusk' | 'night', immediate = false): void {
+    const cur = this.phase;
+    const dark = cur === 'dusk' || cur === 'night';
+    let phase: Phase;
+    if (immediate) phase = target;
+    else if (target === 'day') phase = dark ? 'dawn' : 'day';
+    else if (target === 'dusk') phase = cur === 'night' ? 'night' : 'dusk';
+    else phase = dark ? 'night' : 'dusk';
+    let start = 0;
+    for (const [p, s] of PHASES) {
+      if (p === phase) break;
+      start += s;
+    }
+    this.t = Math.floor(this.t / CYCLE) * CYCLE + start + 0.01;
+    // No "SUNDOWN" / "DAYBREAK" announcement for a jump.
+    this.lastPhase = this.phase;
+    this.advance(0);
+  }
+
   /** Debug: jump to the start of the next phase. */
   skip(): void {
     const t = this.t % CYCLE;

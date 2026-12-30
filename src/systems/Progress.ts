@@ -1,0 +1,58 @@
+/**
+ * Checkpoints. Crossing a stage's finish line records where the run can be
+ * continued from: the stage to restart and the score at that moment. The
+ * latest checkpoint is also kept in localStorage so the title screen can
+ * offer "CONTINUE" after the browser is closed. Never throws.
+ */
+
+export interface Checkpoint {
+  /** Identifies the run, so a continued run updates its high-score entry instead of adding another. */
+  runId: string;
+  /** 0-based stage index to restart at. */
+  stage: number;
+  /** Score when the stage began. */
+  score: number;
+  /** Continues used so far in this run. */
+  continues: number;
+  /** Run totals carried across continues. */
+  takedowns: number;
+  civilians: number;
+}
+
+const KEY = 'shadow-runner.progress.v1';
+
+export function newRunId(): string {
+  return `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;
+}
+
+/** Checkpoint for a brand-new run: the start of stage 1 with no score. */
+export function freshCheckpoint(): Checkpoint {
+  return { runId: newRunId(), stage: 0, score: 0, continues: 0, takedowns: 0, civilians: 0 };
+}
+
+export function loadCheckpoint(): Checkpoint | null {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (!raw) return null;
+    const c = JSON.parse(raw) as Checkpoint;
+    if (!c || typeof c.runId !== 'string' || !Number.isInteger(c.stage) || c.stage < 1 || !Number.isFinite(c.score)) return null;
+    return {
+      runId: c.runId,
+      stage: c.stage,
+      score: Math.max(0, Math.floor(c.score)),
+      continues: Math.max(0, c.continues | 0),
+      takedowns: Math.max(0, c.takedowns | 0),
+      civilians: Math.max(0, c.civilians | 0),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveCheckpoint(c: Checkpoint): void {
+  try {
+    localStorage.setItem(KEY, JSON.stringify(c));
+  } catch {
+    /* storage unavailable: continuing still works for this session */
+  }
+}
