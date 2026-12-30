@@ -1,10 +1,21 @@
+import { hostname } from 'node:os';
 import { defineConfig } from 'vite';
+
+// This computer's network name (e.g. "my-mac" from "my-mac.local").
+const machine = hostname().replace(/\.local$/, '');
 
 export default defineConfig({
   // Relative asset paths so the build works from any folder or host path.
   base: './',
   // host: true listens on the local network too, so other devices can open the dev server.
-  server: { port: 5173, open: false, host: true },
+  server: {
+    port: 5173,
+    open: false,
+    host: true,
+    // Vite only answers to localhost and IP addresses by default. Also allow
+    // this computer's name, Bonjour (.local) names and Tailscale (.ts.net) names.
+    allowedHosts: [machine, '.local', '.ts.net'],
+  },
   preview: { port: 4173 },
   build: {
     target: 'es2022',
