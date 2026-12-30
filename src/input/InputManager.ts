@@ -66,6 +66,28 @@ function applyDeadzone(v: number, dz: number): number {
   return Math.sign(v) * Math.min(1, (a - dz) / (1 - dz));
 }
 
+/** The parts of a gamepad the game reads (standard mapping). */
+export interface PadView {
+  id: string;
+  buttons: ReadonlyArray<{ pressed: boolean; value: number }>;
+  isButtonDown(i: number): boolean;
+  getButtonValue(i: number): number;
+  leftStick: { x: number; y: number };
+  vibration: unknown;
+}
+
+function padView(gp: Gamepad): PadView {
+  const buttons = gp.buttons;
+  return {
+    id: gp.id,
+    buttons,
+    isButtonDown: (i) => i < buttons.length && buttons[i].pressed,
+    getButtonValue: (i) => (i < buttons.length ? buttons[i].value : 0),
+    leftStick: { x: gp.axes[0] ?? 0, y: gp.axes[1] ?? 0 },
+    vibration: (gp as Gamepad & { vibrationActuator?: unknown }).vibrationActuator ?? null,
+  };
+}
+
 /**
  * Unifies keyboard and gamepad into a single InputState.
  * Create one per scene and call `update()` once per frame before reading `state`.
@@ -148,12 +170,18 @@ export class InputManager {
     this.onDisconnect = fn;
   }
 
-  /** The first connected gamepad, if any. */
-  get pad(): Phaser.Input.Gamepad.Gamepad | null {
-    const gp = this.scene.input.gamepad;
-    if (!gp || gp.total === 0) return null;
-    const pads = gp.getAll();
-    return pads.find((p) => p && p.connected) ?? null;
+  /**
+   * The first connected gamepad, read straight from the browser. (Phaser keeps
+   * a separate copy per scene that ignores input until the pad's timestamp
+   * passes the copy's creation time, so overlays opened mid-game could miss
+   * presses entirely.)
+   */
+  get pad(): PadView | null {
+    const list = typeof navigator !== 'undefined' && navigator.getGamepads ? navigator.getGamepads() : [];
+    for (const gp of list) {
+      if (gp && gp.connected) return padView(gp);
+    }
+    return null;
   }
 
   get hasGamepad(): boolean {
@@ -299,7 +327,7 @@ export class InputManager {
   }
 
   /** Arrow keys / D-pad / stick → navX, navY pulses with key-repeat. */
-  private updateNav(pad: Phaser.Input.Gamepad.Gamepad | null): void {
+  private updateNav(pad: PadView | null): void {
     const k = this.keys;
     const held = (key: Phaser.Input.Keyboard.Key) => key.isDown || this.tapped.has(key.keyCode);
     let x = (held(k.right) ? 1 : 0) - (held(k.left) ? 1 : 0);
