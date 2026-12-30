@@ -76,6 +76,9 @@ export class Menu {
       item.select();
       acted = true;
     }
+    // The action may have removed this menu (e.g. END GAME tears down the
+    // CONTINUE screen); redrawing destroyed text would throw and stop the game.
+    if (!this.container.scene) return acted;
     this.refresh();
     return acted;
   }
