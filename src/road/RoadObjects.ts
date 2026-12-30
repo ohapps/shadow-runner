@@ -39,6 +39,8 @@ export class RoadObjects {
   private scratch = newSample();
   /** Called when a mine goes off at screen x, world w. */
   onMine?: (x: number, w: number) => void;
+  /** The player smashed a barrier at (x, w). */
+  onSmash?: (x: number, w: number) => void;
 
   constructor(scene: Phaser.Scene, road: Road) {
     this.scene = scene;
@@ -139,7 +141,14 @@ export class RoadObjects {
       if (!hit || o.used || o.playerMade) continue;
       if (Math.abs(o.w - w) > hit.hh + halfH) continue;
       if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
-      if (o.kind === 'barrier') return 'barrier';
+      if (o.kind === 'barrier') {
+        // The player smashes through barriers (taking damage for it).
+        const bx = o.sprite.x;
+        const bw = o.w;
+        this.release(i);
+        this.onSmash?.(bx, bw);
+        return 'barrier';
+      }
       if (o.kind === 'mine') {
         this.detonate(i);
         return 'mine';

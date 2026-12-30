@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { COLORS, DEPTH, GAME_HEIGHT, GAME_WIDTH, MILES_PER_PX, PLAYER, PLAYER_ANCHOR_Y, RULES, TRAFFIC } from '../config';
+import { COLORS, DAMAGE, DEPTH, GAME_HEIGHT, GAME_WIDTH, MILES_PER_PX, PLAYER, PLAYER_ANCHOR_Y, RULES, TRAFFIC } from '../config';
 import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
 import { Scenery } from '../road/Scenery';
@@ -52,10 +52,11 @@ export class GameScene extends Phaser.Scene {
   private crashes = 0;
   private takedowns = 0;
   private paused = false;
-  /** Seconds of free run left; crashes are free while > 0. */
-  private freeRun = 0;
-  /** Reserve cars (only used once the free run is over). */
+  /** Reserve cars. */
   private lives = 0;
+  /** Armor fraction last frame, for the "armor critical" warning. */
+  private lastArmor = 1;
+  private smokeTick = 0;
   private nextExtraLife = 0;
   private gameOver = false;
   private civiliansHit = 0;
@@ -74,7 +75,7 @@ export class GameScene extends Phaser.Scene {
     takedowns: 0,
     special: '',
     specialHint: '',
-    freeRun: 0,
+    armor: 1,
     lives: 0,
     stage: 1,
     stageProgress: 0,
@@ -98,11 +99,10 @@ export class GameScene extends Phaser.Scene {
     this.paused = false;
     // The scene clock's paused flag survives a restart; make sure it's running.
     this.time.paused = false;
-    // The free run is for the very start of a new game only.
-    this.freeRun = continuing ? 0 : RULES.freeRunTime;
     this.lives = RULES.startLives;
     this.nextExtraLife = (Math.floor(cp.score / RULES.extraLifeEvery) + 1) * RULES.extraLifeEvery;
     this.gameOver = false;
+    this.lastArmor = 1;
     this.civiliansHit = cp.civilians;
     this.resetStageStats();
 
@@ -116,8 +116,9 @@ export class GameScene extends Phaser.Scene {
     this.player = new PlayerCar(this, GAME_WIDTH / 2);
     this.fx = new Effects(this);
     this.traffic = new Traffic(this, this.road, this.objects, this.fx, {
-      playerHit: () => {
-        if (this.player.status === 'driving' && !this.player.invulnerable) this.crashPlayer();
+      playerHit: (cause) => {
+        const collision = cause !== 'bullet' && cause !== 'bomb';
+        this.damagePlayer(DAMAGE[cause], collision);
       },
       destroyed: (info) => this.onDestroyed(info),
       bump: (k) => {
@@ -140,7 +141,9 @@ export class GameScene extends Phaser.Scene {
             this.objects.clearNear(w, 150, 450);
             const kind = this.weapons.resupply();
             const label = SPECIALS[kind].label;
-            this.game.events.emit('hud-message', `${label} LOADED`, COLORS.uiAccent);
+            const repaired = this.player.armor < this.player.maxArmor;
+            this.player.repair(this.player.maxArmor);
+            this.game.events.emit('hud-message', repaired ? `${label} LOADED - ARMOR REPAIRED` : `${label} LOADED`, COLORS.uiAccent);
             this.fx.popup(x, this.player.y - 40, `+${label}`, COLORS.uiAccent);
             this.inputs.rumble(200, 0.2, 0.6);
             audio.sfx('pickup');
@@ -157,6 +160,12 @@ export class GameScene extends Phaser.Scene {
       const y = Road.screenAt(w, this.distance);
       this.fx.explosion(x, y, 0.6);
       this.fx.splash(x, y, 1.3);
+    };
+    this.objects.onSmash = (x, w) => {
+      const y = Road.screenAt(w, this.distance);
+      this.fx.explosion(x, y, 0.35);
+      this.fx.puff(x, y, 0xd8a040);
+      this.fx.puff(x, y, 0xeeeeee);
     };
     this.dayNight = new DayNight(this);
     this.dayNight.setTime(stage(this.stageIndex).time, true);
@@ -189,7 +198,7 @@ export class GameScene extends Phaser.Scene {
       [K.MINUS, 'drone'],
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
-    // Debug: T supply truck, Y fill specials, U end free run, N next time of day, R river.
+    // Debug: T supply truck, Y fill specials, U repair armor, N next time of day, R river.
     this.toolKeys = [K.T, K.Y, K.U, K.N, K.R, K.F].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
@@ -233,7 +242,7 @@ export class GameScene extends Phaser.Scene {
       // F: jump to just before this stage's finish line.
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[5]) && this.player.status === 'driving') this.jumpToFinish();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[1])) this.weapons.fillAll();
-      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[2]) && this.freeRun > 0) this.freeRun = 0.001;
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[2])) this.player.repair(this.player.maxArmor);
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[3])) this.dayNight.skip();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[4])) this.road.forceNext('river');
     }
@@ -289,15 +298,7 @@ export class GameScene extends Phaser.Scene {
       // Score: distance covered, with a bonus for driving fast.
       const fast = this.player.speed / PLAYER.maxSpeed;
       this.score += dy * 0.05 * (1 + fast);
-
-      if (this.freeRun > 0) {
-        this.freeRun -= dt;
-        if (this.freeRun <= 0) {
-          this.freeRun = 0;
-          this.game.events.emit('hud-message', `FREE RUN OVER - ${this.lives} CARS LEFT`, '#ffd23f');
-          audio.sfx('alert');
-        }
-      }
+      this.updateDamageFx();
     }
     this.checkExtraLife();
 
@@ -305,7 +306,7 @@ export class GameScene extends Phaser.Scene {
     this.hud.speed = this.player.status === 'driving' ? this.player.speed : 0;
     this.hud.crashes = this.crashes;
     this.hud.takedowns = this.takedowns;
-    this.hud.freeRun = this.freeRun;
+    this.hud.armor = this.player.status === 'crashed' ? 0 : this.player.armorFraction;
     this.hud.lives = this.lives;
     this.hud.stage = this.stageIndex + 1;
     this.hud.stageProgress = stageProgress(Road.worldAt(PLAYER_ANCHOR_Y, this.distance));
@@ -371,29 +372,117 @@ export class GameScene extends Phaser.Scene {
     dn.render();
   }
 
+  /**
+   * The road edges act as walls: the car bounces back onto the road and takes
+   * a little damage. Only driving off a bridge into the water costs the car.
+   */
   private checkRoadEdge(): void {
     const p = this.player;
-    if (p.status !== 'driving' || p.invulnerable) return;
-    // Check the car's centre and its nose, so driving into a fork's median
-    // or a bridge rail crashes as soon as the bonnet touches it.
+    if (p.status !== 'driving') return;
+    // Check the car's centre and its nose, so nosing into a fork's median or
+    // a narrowing road counts as soon as the bonnet touches it.
     const centre = Road.worldAt(p.y, this.distance);
     const nose = centre + 18;
-    if (!this.road.isOnRoad(p.x, centre, p.halfWidth) || !this.road.isOnRoad(p.x, nose, p.halfWidth - 3)) {
+    const hw = p.halfWidth;
+    const centreOk = this.road.isOnRoad(p.x, centre, hw);
+    const noseOk = this.road.isOnRoad(p.x, nose, hw - 3);
+    if (centreOk && noseOk) return;
+
+    // Off the side of a bridge: into the river.
+    const failW = centreOk ? nose : centre;
+    const r = this.road.sample(failW);
+    if (r.water && !p.invulnerable && !this.overSpan(r, p.x)) {
+      this.fx.splash(p.x, p.y, 1.6);
+      audio.sfx('splash', p.x);
       this.crashPlayer();
+      return;
     }
+
+    let x = this.clampToRoad(p.x, centre, hw);
+    x = this.clampToRoad(x, nose, hw - 3);
+    const dir = Math.sign(x - p.x) || (p.x < GAME_WIDTH / 2 ? 1 : -1);
+    const headOn = centreOk && !noseOk;
+    p.bounce(x + dir, dir * (headOn ? 300 : 220), headOn ? 0.75 : 0.93);
+    if (p.canBeHit(true)) {
+      this.fx.ricochet(p.x - dir * hw, p.y - (headOn ? 18 : 0));
+      audio.sfx('bump', p.x, headOn ? 1.2 : 0.8);
+      this.damagePlayer(headOn ? DAMAGE.headOn : DAMAGE.edge, true);
+    }
+  }
+
+  /** Is x over one of the sample's drivable spans? */
+  private overSpan(r: { count: number; spans: Array<{ left: number; right: number }> }, x: number): boolean {
+    for (let i = 0; i < r.count; i++) if (x >= r.spans[i].left && x <= r.spans[i].right) return true;
+    return false;
+  }
+
+  /** x moved into the nearest drivable span at w, keeping `pad` from its edges. */
+  private clampToRoad(x: number, w: number, pad: number): number {
+    const r = this.road.sample(w);
+    let best = x;
+    let bestDist = Infinity;
+    for (let i = 0; i < r.count; i++) {
+      const s = r.spans[i];
+      const cx = s.right - s.left < pad * 2 ? (s.left + s.right) / 2 : Phaser.Math.Clamp(x, s.left + pad, s.right - pad);
+      const d = Math.abs(cx - x);
+      if (d < bestDist) {
+        bestDist = d;
+        best = cx;
+      }
+    }
+    return best;
   }
 
   private checkHazards(): void {
     const p = this.player;
     if (p.status !== 'driving') return;
     const hit = this.objects.collide(p.x, Road.worldAt(p.y, this.distance), 11, 22);
-    if ((hit === 'barrier' || hit === 'mine') && !p.invulnerable) {
-      this.crashPlayer();
+    if (hit === 'barrier') {
+      // Smashed through: costs armor and speed.
+      p.knock((Math.random() - 0.5) * 160, -p.speed * 0.3);
+      this.damagePlayer(DAMAGE.barrier, true);
+    } else if (hit === 'mine') {
+      this.damagePlayer(DAMAGE.mine, false);
     } else if (hit === 'oil' && !p.invulnerable) {
       p.skid();
       this.inputs.rumble(300, 0.3, 0.8);
       audio.sfx('skid', p.x);
     }
+  }
+
+  /** Wear down the player's armor; the car is lost when it runs out. */
+  private damagePlayer(amount: number, collision: boolean): void {
+    const p = this.player;
+    if (p.status !== 'driving' || !p.canBeHit(collision)) return;
+    const destroyed = p.damage(amount, collision);
+    if (destroyed) {
+      this.crashPlayer();
+      return;
+    }
+    const k = Math.min(1, amount / 40);
+    this.inputs.rumble(120 + 220 * k, 0.3 + 0.5 * k, 0.5 + 0.4 * k);
+    if (amount >= 20) this.fx.shake(140, 0.004 + 0.006 * k);
+    audio.sfx('hit', p.x, 0.6 + k);
+    const f = p.armorFraction;
+    if (f <= DAMAGE.fireAt && this.lastArmor > DAMAGE.fireAt) {
+      this.game.events.emit('hud-message', 'ARMOR CRITICAL', '#ff5a3c');
+      audio.sfx('alert');
+    }
+    this.lastArmor = f;
+  }
+
+  /** Smoke when the armor is low, flames when it's nearly gone. */
+  private updateDamageFx(): void {
+    const p = this.player;
+    const f = p.armorFraction;
+    this.lastArmor = f;
+    if (f > DAMAGE.smokeAt || p.boat) return;
+    this.smokeTick++;
+    const every = f <= DAMAGE.fireAt ? 3 : 6;
+    if (this.smokeTick % every !== 0) return;
+    const x = p.x + (Math.random() - 0.5) * 10;
+    this.fx.puff(x, p.y - 10, f <= DAMAGE.fireAt ? 0x333333 : 0x777777);
+    if (f <= DAMAGE.fireAt && this.smokeTick % 6 === 0) this.fx.puff(x, p.y - 14, 0xff7a20);
   }
 
   private crashPlayer(): void {
@@ -405,18 +494,16 @@ export class GameScene extends Phaser.Scene {
     this.traffic.onPlayerCrash();
     this.weapons.clear();
 
-    if (this.freeRun <= 0) {
-      // A car is lost: specials go down with it.
-      if (this.lives <= 0) {
-        this.endGame();
-        return;
-      }
-      this.lives--;
-      this.stageCarsLost++;
-      const lostSpecials = this.weapons.dropSpecials();
-      const left = this.lives === 0 ? 'LAST CAR' : `${this.lives} CAR${this.lives === 1 ? '' : 'S'} LEFT`;
-      this.game.events.emit('hud-message', lostSpecials ? `${left} - SPECIALS LOST` : left, '#ff8a5a');
+    // A car is lost: specials go down with it.
+    if (this.lives <= 0) {
+      this.endGame();
+      return;
     }
+    this.lives--;
+    this.stageCarsLost++;
+    const lostSpecials = this.weapons.dropSpecials();
+    const left = this.lives === 0 ? 'LAST CAR' : `${this.lives} CAR${this.lives === 1 ? '' : 'S'} LEFT`;
+    this.game.events.emit('hud-message', lostSpecials ? `${left} - SPECIALS LOST` : left, '#ff8a5a');
 
     this.time.delayedCall(PLAYER.respawnDelay, () => {
       const w = Road.worldAt(PLAYER_ANCHOR_Y, this.distance);
@@ -515,6 +602,8 @@ export class GameScene extends Phaser.Scene {
     };
     saveCheckpoint(this.checkpoint);
 
+    // Patch the car up between stages.
+    if (this.player.status !== 'crashed') this.player.repair(this.player.maxArmor * DAMAGE.stageRepair);
     this.traffic.stageBreak(6);
     this.dayNight.setTime(stage(this.stageIndex).time);
     this.resetStageStats();
@@ -598,7 +687,7 @@ export class GameScene extends Phaser.Scene {
         `fps     ${this.game.loop.actualFps.toFixed(0)}`,
         `dist    ${this.distance.toFixed(0)}`,
         `speed   ${p.speed.toFixed(0)}  vx ${p.lateralVelocity.toFixed(0)}`,
-        `status  ${p.status}${p.invulnerable ? ' (inv)' : ''}  lives ${this.lives}  free ${this.freeRun.toFixed(1)}  next+ ${this.nextExtraLife}`,
+        `status  ${p.status}${p.invulnerable ? ' (inv)' : ''}  lives ${this.lives}  armor ${Math.round(p.armor)}  next+ ${this.nextExtraLife}`,
         `piece   ${this.road.describe(w)}  zone ${ZONES[zoneIndexAt(w)].name.split(' ')[0]}  grip ${p.grip.toFixed(2)}`,
         `time    ${this.dayNight.phase}  dark ${this.dayNight.darkness.toFixed(2)}`,
         `road    ${r.outerLeft.toFixed(0)}..${r.outerRight.toFixed(0)}  diff ${Road.difficultyAt(w).toFixed(2)}`,
@@ -608,7 +697,7 @@ export class GameScene extends Phaser.Scene {
         `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
         `weapons ${this.weapons.debugText}`,
-        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U free run  N time  R river  F finish`,
+        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U repair  N time  R river  F finish`,
       ].join('\n'),
     );
   }

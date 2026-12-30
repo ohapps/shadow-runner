@@ -97,15 +97,41 @@ export const DEPTH = {
 
 /** Game loop rules (Phase 5). */
 export const RULES = {
-  /** Seconds at the start where crashes cost nothing. */
-  freeRunTime: 60,
-  /** Reserve cars once the free run ends. */
+  /** Reserve cars at the start of a game (and after a continue). */
   startLives: 3,
   maxLives: 6,
-  /** An extra car at every multiple of this score. */
-  extraLifeEvery: 10000,
+  /** An extra car at every multiple of this score (armor makes cars last longer). */
+  extraLifeEvery: 20000,
   /** ms between the final crash and the game-over screen. */
   gameOverDelay: 2600,
+} as const;
+
+/**
+ * Armor: hits wear it down and the car is lost when it reaches 0.
+ * "Collision" hits (walls, barriers, rams, blades) share a short cooldown so
+ * one scrape can't drain the bar; shots, bombs and mines always land.
+ */
+export const DAMAGE = {
+  maxArmor: 100,
+  /** Brushing the road edge or a guardrail (the car bounces back). */
+  edge: 12,
+  /** Nosing into a narrowing road or a fork's median. */
+  headOn: 20,
+  barrier: 25,
+  mine: 45,
+  bullet: 12,
+  bomb: 40,
+  blades: 35,
+  /** An enemy shoving into your side; a lunging ram hits harder. */
+  ram: 4,
+  ramHard: 9,
+  /** ms after a collision hit before another collision can do damage. */
+  hitCooldown: 500,
+  /** Fraction of max armor restored on clearing a stage (the supply truck restores all). */
+  stageRepair: 0.5,
+  /** Below these fractions the car smokes / burns. */
+  smokeAt: 0.5,
+  fireAt: 0.25,
 } as const;
 
 /** HUD speed: top speed (PLAYER.maxSpeed px/s) reads 200 MPH. */

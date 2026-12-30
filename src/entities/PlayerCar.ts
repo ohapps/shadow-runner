@@ -1,5 +1,5 @@
 import Phaser from 'phaser';
-import { DEPTH, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y } from '../config';
+import { DAMAGE, DEPTH, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y } from '../config';
 import type { InputState } from '../input/InputManager';
 
 /** How fast a collision shove bleeds off (px/s^2). */
@@ -21,6 +21,9 @@ export class PlayerCar {
   grip = 1;
   /** Currently a boat (on river water). */
   boat = false;
+  /** Armor left; the car is lost at 0. */
+  armor: number = DAMAGE.maxArmor;
+  maxArmor: number = DAMAGE.maxArmor;
 
   private vx = 0;
   /** Sideways shove from collisions; decays independently of steering. */
@@ -28,6 +31,9 @@ export class PlayerCar {
   private yOffset = 0;
   private invulnUntil = 0;
   private skidUntil = 0;
+  /** Collision hits are ignored until this time. */
+  private hitUntil = 0;
+  private flashUntil = 0;
   private skidDir = 0;
   private skidSpin = 0;
   private scene: Phaser.Scene;
@@ -107,8 +113,11 @@ export class PlayerCar {
     }
     s.rotation = ((this.vx + this.knockVx * 0.5) / PLAYER.lateralSpeed) * 0.18 + this.skidSpin;
 
-    // Blink while invulnerable.
-    s.setAlpha(this.scene.time.now < this.invulnUntil ? (Math.floor(this.scene.time.now / 90) % 2 ? 0.35 : 1) : 1);
+    // Blink while invulnerable; flash red when hit.
+    const now = this.scene.time.now;
+    s.setAlpha(now < this.invulnUntil ? (Math.floor(now / 90) % 2 ? 0.35 : 1) : 1);
+    if (now < this.flashUntil) s.setTint(0xff5040);
+    else s.clearTint();
   }
 
   /** Switch between car and boat form. Returns true if it changed. */
@@ -138,6 +147,38 @@ export class PlayerCar {
     this.speed = Phaser.Math.Clamp(this.speed + speedDelta, PLAYER.minSpeed, PLAYER.maxSpeed);
   }
 
+  /** Can a hit land right now? Collision hits also respect the cooldown. */
+  canBeHit(collision: boolean): boolean {
+    if (this.invulnerable) return false;
+    return !collision || this.scene.time.now >= this.hitUntil;
+  }
+
+  /** Take armor damage. Returns true if the car is destroyed. */
+  damage(amount: number, collision: boolean): boolean {
+    const now = this.scene.time.now;
+    this.armor = Math.max(0, this.armor - amount);
+    if (collision) this.hitUntil = now + DAMAGE.hitCooldown;
+    this.flashUntil = now + 140;
+    return this.armor <= 0;
+  }
+
+  repair(amount: number): void {
+    this.armor = Math.min(this.maxArmor, this.armor + amount);
+  }
+
+  get armorFraction(): number {
+    return this.armor / this.maxArmor;
+  }
+
+  /** Bounce off a wall: snap back to `x`, kicked away from it, losing some speed. */
+  bounce(x: number, kick: number, speedFactor: number): void {
+    if (this.status !== 'driving') return;
+    this.sprite.x = x;
+    this.vx = 0;
+    this.knockVx = kick;
+    this.speed = Math.max(PLAYER.minSpeed, this.speed * speedFactor);
+  }
+
   crash(): void {
     if (this.status !== 'driving') return;
     this.status = 'crashed';
@@ -155,8 +196,11 @@ export class PlayerCar {
     this.yOffset = 0;
     this.skidUntil = 0;
     this.skidSpin = 0;
-    this.sprite.setPosition(x, PLAYER_ANCHOR_Y).setRotation(0).setVisible(true).setAlpha(1);
+    this.sprite.setPosition(x, PLAYER_ANCHOR_Y).setRotation(0).setVisible(true).setAlpha(1).clearTint();
     this.setBoat(false);
+    this.armor = this.maxArmor;
+    this.hitUntil = 0;
+    this.flashUntil = 0;
     this.invulnUntil = this.scene.time.now + PLAYER.invulnTime;
   }
 

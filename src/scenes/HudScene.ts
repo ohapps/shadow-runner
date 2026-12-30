@@ -12,8 +12,8 @@ export interface HudData {
   special: string;
   /** Button hints for the special, e.g. "K USE  L SWITCH". */
   specialHint: string;
-  /** Seconds of free run left (0 once it's over). */
-  freeRun: number;
+  /** Armor left, 0..1. */
+  armor: number;
   /** Reserve cars. */
   lives: number;
   /** 1-based stage number and 0..1 progress to its finish line. */
@@ -41,12 +41,12 @@ export class HudScene extends Phaser.Scene {
   private specialPanel!: Phaser.GameObjects.Rectangle;
   private message!: Phaser.GameObjects.Text;
   private lastSpecial = '';
-  private freeRunText!: Phaser.GameObjects.Text;
-  private freeRunBar!: Phaser.GameObjects.Rectangle;
-  private freeRunTrack!: Phaser.GameObjects.Rectangle;
+  private lastCarText!: Phaser.GameObjects.Text;
+  private armorBar!: Phaser.GameObjects.Rectangle;
+  private armorLabel!: Phaser.GameObjects.Text;
+  private lastArmor = 1;
   private lifeIcons: Phaser.GameObjects.Image[] = [];
   private lastLives = -1;
-  private lastFree = true;
   private stageText!: Phaser.GameObjects.Text;
   private stageBar!: Phaser.GameObjects.Rectangle;
   private tally!: Phaser.GameObjects.Container;
@@ -56,6 +56,10 @@ export class HudScene extends Phaser.Scene {
   }
 
   create(): void {
+    // The scene instance is reused between games: reset per-game state.
+    this.lifeIcons = [];
+    this.lastLives = -1;
+    this.lastArmor = 1;
     this.add.rectangle(0, 0, GAME_WIDTH, 44, 0x05070b, 0.7).setOrigin(0);
     // Stage strip under the top bar: stage number and progress to the finish line.
     this.add.rectangle(0, 44, GAME_WIDTH, 14, 0x05070b, 0.55).setOrigin(0);
@@ -88,17 +92,21 @@ export class HudScene extends Phaser.Scene {
     this.add.rectangle(GAME_WIDTH - 132, 30, 120, 6, 0x1b2430).setOrigin(0);
     this.speedBar = this.add.rectangle(GAME_WIDTH - 132, 30, 0, 6, 0x3fe0ff).setOrigin(0);
 
-    // Centre of the top bar: free-run countdown, then reserve cars.
+    // Centre of the top bar: armor meter, then reserve cars.
     const cx = GAME_WIDTH / 2 + 4;
-    this.freeRunText = this.add
-      .text(cx, 8, '', { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: '#ffd23f' })
-      .setOrigin(0.5, 0);
-    this.freeRunTrack = this.add.rectangle(cx - 50, 28, 100, 5, 0x1b2430).setOrigin(0);
-    this.freeRunBar = this.add.rectangle(cx - 50, 28, 100, 5, 0xffd23f).setOrigin(0);
+    this.armorLabel = this.add
+      .text(cx - 56, 12, 'ARMOR', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: COLORS.uiDim })
+      .setOrigin(1, 0.5);
+    this.add.rectangle(cx - 52, 6, 104, 12, 0x1b2430).setOrigin(0).setStrokeStyle(1, 0x3a4658);
+    this.armorBar = this.add.rectangle(cx - 51, 7, 102, 10, 0x3fff8a).setOrigin(0);
+    this.lastCarText = this.add
+      .text(cx, 23, 'LAST CAR', { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: '#ff5a3c' })
+      .setOrigin(0.5, 0)
+      .setVisible(false);
     for (let i = 0; i < RULES.maxLives; i++) {
       this.lifeIcons.push(
         this.add
-          .image(cx + (i - (RULES.maxLives - 1) / 2) * 15, 22, 'player-car')
+          .image(cx + (i - (RULES.maxLives - 1) / 2) * 15, 31, 'player-car')
           .setScale(0.42)
           .setVisible(false),
       );
@@ -198,24 +206,25 @@ export class HudScene extends Phaser.Scene {
     if (d.crashes > 0) parts.push(`CRASHES ${d.crashes}`);
     this.crashText.setText(parts.join('   '));
 
-    const free = d.freeRun > 0;
-    const lastCar = !free && d.lives === 0;
-    this.freeRunText.setVisible(free || lastCar);
-    this.freeRunTrack.setVisible(free);
-    this.freeRunBar.setVisible(free);
-    if (lastCar) {
-      this.freeRunText.setText('LAST CAR').setColor('#ff5a3c').setAlpha(1);
-    } else if (free) {
-      this.freeRunText.setColor('#ffd23f');
-      const secs = Math.ceil(d.freeRun);
-      this.freeRunText.setText(`FREE RUN 0:${secs.toString().padStart(2, '0')}`);
-      this.freeRunBar.width = 100 * (d.freeRun / RULES.freeRunTime);
-      // Flash in the last five seconds.
-      this.freeRunText.setAlpha(secs <= 5 && Math.floor(d.freeRun * 4) % 2 === 0 ? 0.35 : 1);
+    // Armor meter: green, yellow, then flashing red.
+    const a = Phaser.Math.Clamp(d.armor, 0, 1);
+    this.armorBar.width = 102 * a;
+    this.armorBar.fillColor = a > 0.5 ? 0x3fff8a : a > 0.25 ? 0xffd23f : 0xff5a3c;
+    const critical = a > 0 && a <= 0.25;
+    this.armorBar.setAlpha(critical && Math.floor(this.time.now / 160) % 2 === 0 ? 0.35 : 1);
+    this.armorLabel.setColor(critical ? '#ff5a3c' : COLORS.uiDim);
+    if (a < this.lastArmor - 0.001) {
+      // Took a hit: jolt the meter.
+      this.armorBar.setScale(1, 1.6);
+      this.tweens.add({ targets: this.armorBar, scaleY: 1, duration: 180 });
     }
-    if (free !== this.lastFree || d.lives !== this.lastLives) {
+    this.lastArmor = a;
+
+    const lastCar = d.lives === 0;
+    this.lastCarText.setVisible(lastCar);
+    if (d.lives !== this.lastLives) {
       this.lifeIcons.forEach((icon, i) => {
-        const visible = !free && i < d.lives;
+        const visible = i < d.lives;
         if (visible && !icon.visible && this.lastLives >= 0 && i >= this.lastLives) {
           // New car earned: pop it in.
           icon.setScale(0.9);
@@ -224,7 +233,6 @@ export class HudScene extends Phaser.Scene {
         icon.setVisible(visible);
       });
       this.lastLives = d.lives;
-      this.lastFree = free;
     }
 
     const show = d.special !== '';

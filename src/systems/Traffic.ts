@@ -16,7 +16,8 @@ export type WreckCause = 'offroad' | 'barrier' | 'bullet' | 'bomb' | 'gun' | 'mi
 /** Callbacks into the game scene. */
 export interface TrafficEvents {
   /** Something hostile got the player. `cause` is for debug/HUD text. */
-  playerHit: (cause: string) => void;
+  /** The player was hit. `cause`: 'blades' | 'bullet' | 'bomb' | 'ram' | 'ramHard'. */
+  playerHit: (cause: 'blades' | 'bullet' | 'bomb' | 'ram' | 'ramHard') => void;
   /** A vehicle or drone was destroyed at screen (x, y). */
   destroyed: (info: { hostile: boolean; blamed: boolean; score: number; label: string; x: number; y: number }) => void;
   /** A non-fatal bump, for rumble/shake. 0..1 */
@@ -338,6 +339,8 @@ export class Traffic {
 
       // Thresher blades shred the player on side contact.
       if (reach > 0 && Math.abs(dw) < v.hh + PLAYER_HH - 8) {
+        // Throw the player clear so the blades don't keep grinding.
+        player.knock(-(Math.sign(dx) || 1) * 420);
         this.events.playerHit('blades');
         return;
       }
@@ -357,6 +360,11 @@ export class Traffic {
         player.knock(-dir * k * (mv / total) * 1.1);
         v.attackLanded();
         this.events.bump(Math.min(1, k / 700));
+        // Enemies shoving into you wear down your armor a little.
+        if (v.def.hostile) {
+          if (v.lunging) this.events.playerHit('ramHard');
+          else if (k > 450) this.events.playerHit('ram');
+        }
       } else if (dw > 0) {
         // Player rear-ends the vehicle: it gets shoved forward, player loses speed.
         v.w += ow;

@@ -29,6 +29,14 @@ Settings, bindings and high scores are saved in the browser (localStorage).
 
 Browsers only allow sound after the first key press or click, so press a key or click once on the title screen.
 
+## Armor
+
+Your car has an armor meter (top centre). Hits wear it down and the car is lost when it runs out:
+scraping the road edge bounces you back for a little damage, while barriers, mines, bullets,
+bombs, Thresher blades and enemy rams cost more. Only driving off a bridge into the river loses
+the car outright. The supply truck fully repairs the car and clearing a stage repairs half.
+You start with 3 reserve cars and earn another every 20,000 points.
+
 ## Stages and continues
 
 The road is split into stages of about 1½ minutes, each ending at a checkpoint finish line.
