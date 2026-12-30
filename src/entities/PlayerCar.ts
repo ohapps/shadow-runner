@@ -5,7 +5,8 @@ import type { InputState } from '../input/InputManager';
 /** How fast a collision shove bleeds off (px/s^2). */
 const KNOCK_DECAY = 1500;
 
-export type PlayerStatus = 'driving' | 'crashed' | 'respawning';
+/** 'loading': riding inside the supply truck (positioned by SupplyStop). */
+export type PlayerStatus = 'driving' | 'crashed' | 'respawning' | 'loading';
 
 /**
  * The player's interceptor. Owns speed (which drives world scroll) and
@@ -157,6 +158,28 @@ export class PlayerCar {
     this.sprite.setPosition(x, PLAYER_ANCHOR_Y).setRotation(0).setVisible(true).setAlpha(1);
     this.setBoat(false);
     this.invulnUntil = this.scene.time.now + PLAYER.invulnTime;
+  }
+
+  /** Drive into the supply truck: controls off, SupplyStop moves the sprite. */
+  beginLoading(): void {
+    if (this.status !== 'driving') return;
+    this.status = 'loading';
+    this.vx = 0;
+    this.knockVx = 0;
+    this.skidUntil = 0;
+    this.skidSpin = 0;
+    this.sprite.setRotation(0).setAlpha(1);
+  }
+
+  /** Hand control back after leaving the supply truck, briefly invulnerable. */
+  release(x: number, y: number, speed: number, invulnMs: number): void {
+    this.status = 'driving';
+    this.speed = speed;
+    this.vx = 0;
+    this.knockVx = 0;
+    this.yOffset = y - PLAYER_ANCHOR_Y;
+    this.sprite.setPosition(x, y).setRotation(0).setVisible(true).setAlpha(1).setCrop();
+    this.invulnUntil = this.scene.time.now + invulnMs;
   }
 
   /** Lateral velocity, exposed for debug display. */

@@ -10,6 +10,7 @@ import { Effects } from '../systems/Effects';
 import { Traffic, type SpawnKind } from '../systems/Traffic';
 import { SPECIALS, Weapons } from '../systems/Weapons';
 import { DayNight } from '../systems/DayNight';
+import { SupplyStop } from '../systems/SupplyStop';
 import { audio } from '../audio/Audio';
 import { Menu } from '../ui/Menu';
 import { ZONE_LENGTH, ZONES, zoneAt, zoneIndexAt } from '../road/zones';
@@ -28,6 +29,8 @@ export class GameScene extends Phaser.Scene {
   private traffic!: Traffic;
   private weapons!: Weapons;
   private dayNight!: DayNight;
+  /** Supply-truck cutscene in progress, if any. */
+  private supplyStop: SupplyStop | null = null;
   /** Which zone stretch the player is in (counts up; zone = n % ZONES.length). */
   private zoneNum = 0;
   private wakeTick = 0;
@@ -72,6 +75,7 @@ export class GameScene extends Phaser.Scene {
 
   create(): void {
     this.distance = 0;
+    this.supplyStop = null;
     this.score = 0;
     this.crashes = 0;
     this.takedowns = 0;
@@ -103,13 +107,27 @@ export class GameScene extends Phaser.Scene {
         audio.sfx('bump', this.player.x, 0.5 + k);
         if (k > 0.5) this.fx.shake(120, 0.004 * k);
       },
-      supply: () => {
-        const kind = this.weapons.resupply();
-        const label = SPECIALS[kind].label;
-        this.game.events.emit('hud-message', `${label} LOADED`, COLORS.uiAccent);
-        this.fx.popup(this.player.x, this.player.y - 40, `+${label}`, COLORS.uiAccent);
-        this.inputs.rumble(200, 0.2, 0.6);
-        audio.sfx('pickup');
+      supply: (truck) => {
+        if (this.supplyStop) return;
+        this.inputs.rumble(160, 0.3, 0.3);
+        audio.sfx('bump', this.player.x, 0.4);
+        this.game.events.emit('hud-message', 'SUPPLY STOP', '#3fff8a', 1800);
+        this.supplyStop = new SupplyStop(truck, this.player, this.road, this.distance, {
+          rampDown: () => {
+            this.inputs.rumble(120, 0.2, 0.3);
+            audio.sfx('menuSelect');
+          },
+          done: (x, w) => {
+            // Nothing left lying in the road right where the car rejoins it.
+            this.objects.clearNear(w, 150, 450);
+            const kind = this.weapons.resupply();
+            const label = SPECIALS[kind].label;
+            this.game.events.emit('hud-message', `${label} LOADED`, COLORS.uiAccent);
+            this.fx.popup(x, this.player.y - 40, `+${label}`, COLORS.uiAccent);
+            this.inputs.rumble(200, 0.2, 0.6);
+            audio.sfx('pickup');
+          },
+        });
       },
       truckIncoming: () => {
         this.game.events.emit('hud-message', 'SUPPLY TRUCK AHEAD', '#3fff8a');
@@ -213,7 +231,14 @@ export class GameScene extends Phaser.Scene {
     this.updateTerrain();
     this.player.update(input, dt);
 
-    const dy = this.player.status === 'driving' ? this.player.speed * dt : PLAYER.cruiseSpeed * 0.25 * dt;
+    let dy: number;
+    if (this.supplyStop) {
+      // The supply truck's cutscene moves the camera.
+      dy = this.supplyStop.update(dt);
+      if (this.supplyStop.finished) this.supplyStop = null;
+    } else {
+      dy = this.player.status === 'driving' ? this.player.speed * dt : PLAYER.cruiseSpeed * 0.25 * dt;
+    }
     this.distance += dy;
     this.fx.scroll(dy, dt);
 
@@ -228,9 +253,10 @@ export class GameScene extends Phaser.Scene {
     this.checkHazards();
     this.updateBoat();
     if (this.player.status === 'driving') this.dayNight.advance(dt);
+    const loading = this.player.status === 'loading';
     audio.setEngine(
-      this.player.status === 'driving' && !this.gameOver,
-      this.player.speed / PLAYER.maxSpeed,
+      (this.player.status === 'driving' || loading) && !this.gameOver,
+      loading ? 0.12 : this.player.speed / PLAYER.maxSpeed,
       this.player.boat,
     );
     this.updateLights();

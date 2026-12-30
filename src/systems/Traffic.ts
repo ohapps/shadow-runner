@@ -21,7 +21,7 @@ export interface TrafficEvents {
   /** A non-fatal bump, for rumble/shake. 0..1 */
   bump: (strength: number) => void;
   /** The player drove into the back of the supply truck. */
-  supply: () => void;
+  supply: (truck: Vehicle) => void;
   /** A supply truck has entered the road. */
   truckIncoming: () => void;
 }
@@ -300,7 +300,7 @@ export class Traffic {
   private playerCollisions(player: PlayerCar, pw: number, now: number, ghost: boolean): void {
     const pvx = player.lateralVelocity;
     for (const v of this.vehicles) {
-      if (!v.alive) continue;
+      if (!v.alive || v.parked || v.scripted) continue;
       const dx = v.x - player.x;
       const dw = v.w - pw;
       const reach = ghost ? 0 : v.bladeReach;
@@ -319,11 +319,9 @@ export class Traffic {
       // Drive straight into the back of the supply truck to dock.
       if (v.kind === 'truck' && !v.docked && dw > 0 && Math.abs(dx) < 14) {
         v.docked = true;
-        v.w += ow;
         v.contactCooldown = 0.5;
-        player.knock(0, -Math.max(0, player.speed - v.speed) * 0.6);
-        this.events.supply();
-        continue;
+        this.events.supply(v);
+        return;
       }
 
       v.lastPlayerContact = now;

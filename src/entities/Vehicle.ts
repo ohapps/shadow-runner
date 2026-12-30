@@ -99,6 +99,12 @@ export class Vehicle {
   /** Supply truck: has the player docked yet, and is the ramp lowered? */
   docked = false;
   rampOpen = false;
+  /** Supply stop: SupplyStop drives this truck directly while set. */
+  scripted = false;
+  /** Supply stop finished: the truck stays parked at the roadside, not solid. */
+  parked = false;
+  /** Forces the ramp up (false) or down (true); null = automatic. */
+  rampOverride: boolean | null = null;
   /** On river water (drawn as a boat). `wasOnWater` lets Traffic spot the splash. */
   onWater = false;
   wasOnWater = false;
@@ -238,6 +244,7 @@ export class Vehicle {
     const r = ctx.road.sample(this.w, this.sample);
     this.wasOnWater = this.onWater;
     this.onWater = r.surface === 'water';
+    if (this.scripted) return;
     this.computeSpan(r, ctx);
     let targetX: number;
     let targetSpeed: number;
@@ -248,8 +255,11 @@ export class Vehicle {
       targetSpeed = Math.min(this.cruiseSpeed, this.blockedSpeed);
       // Swerve harder when dodging a closure.
       if (this.dodging) lateral *= 1.6;
-      // A loaded-up supply truck pulls away.
-      if (this.kind === 'truck' && this.docked) targetSpeed = ctx.playerSpeed + 240;
+      // After the supply stop the truck stays parked where it pulled over.
+      if (this.parked) {
+        targetX = this.x;
+        targetSpeed = 0;
+      }
     } else {
       [targetX, targetSpeed, lateral] = this.think(r, ctx);
       targetX = this.avoidBarriers(this.clampToRoad(r, targetX), ctx);
@@ -322,7 +332,7 @@ export class Vehicle {
     const base = this.onWater ? BOAT_TEXTURE[this.kind] : this.def.texture;
     if (this.kind === 'truck') {
       // The open texture is taller (ramp hangs off the back); keep the body still.
-      const open = this.rampOpen && !this.docked;
+      const open = this.rampOverride ?? (this.rampOpen && !this.docked);
       s.setTexture(open ? `${base}-open` : base);
       s.setOrigin(0.5, open ? 42 / 98 : 0.5);
     } else if (s.texture.key !== base) {
