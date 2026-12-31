@@ -60,8 +60,9 @@ and saves a checkpoint: the next stage and your score at that moment.
 - The title screen offers **CONTINUE – STAGE N** even after the browser is closed.
 - The high-score table shows the stage reached and how many continues the run used. A continued
   run updates its own entry instead of adding a new one.
-- Stages 1–6 introduce the road features and enemies in turn. From stage 7 the game is endless and
-  difficulty keeps climbing until surviving is nearly impossible.
+- Stages 1–6 introduce the road features and enemies in turn. After that, stages (each with a
+  checkpoint and garage) keep coming forever, each harder than the last, until surviving is nearly
+  impossible. There is no final stage yet.
 
 ## Build
 

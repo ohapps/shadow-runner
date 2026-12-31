@@ -134,7 +134,7 @@ export class HowToPlayScene extends Phaser.Scene {
           },
           {
             title: 'HOW FAR CAN YOU GO?',
-            body: 'Stages 1 to 6 bring in new roads and enemies one at a time. From stage 7 the road never ends, and it only gets harder.',
+            body: 'Stages 1 to 6 bring in new roads and enemies one at a time. After that the stages (and checkpoints) keep coming forever, each harder than the last. There is no finish: see how far you can get.',
           },
         ],
       },
