@@ -169,6 +169,8 @@ export class GarageScene extends Phaser.Scene {
       .setDepth(D + 1);
 
     audio.sfx('pickup');
+    audio.setEngine(false);
+    audio.music('garage');
     this.refresh(true);
   }
 
@@ -246,6 +248,7 @@ export class GarageScene extends Phaser.Scene {
 
   private leave(): void {
     audio.sfx('menuBack');
+    audio.music('drive');
     this.scene.stop();
     this.scene.resume('Game');
     this.shop.leave();

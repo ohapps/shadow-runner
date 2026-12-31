@@ -31,7 +31,7 @@ export type Sfx =
   | 'menuSelect'
   | 'menuBack';
 
-export type Track = 'title' | 'drive';
+export type Track = 'title' | 'drive' | 'garage';
 
 const SCREEN_W = 480;
 
@@ -421,7 +421,53 @@ const TITLE: Song = {
   },
 };
 
-const SONGS: Record<Track, Song> = { title: TITLE, drive: DRIVE };
+/** "Pit Crew": an original laid-back shop groove. Two-bar vamp Dm7 - G7, then Cmaj7 - A7. */
+const GARAGE_CHORDS: Array<[number, number[]]> = [
+  [38, [0, 3, 7, 10]], // Dm7
+  [43, [0, 4, 7, 10]], // G7
+  [36, [0, 4, 7, 11]], // Cmaj7
+  [45, [0, 4, 7, 10]], // A7
+];
+
+/** Bass line per bar: [16th step, semitones above the root]. */
+const GARAGE_BASS: Array<[number, number]> = [
+  [0, 0], [3, 12], [6, 7], [8, 0], [10, 10], [12, 12], [14, 7],
+];
+
+/** Lead motif over two bars: [16th step, MIDI note, length in steps]. */
+const GARAGE_LEAD: Array<[number, number, number]> = [
+  [2, 74, 2], [4, 77, 2], [6, 76, 1], [7, 74, 3], [12, 72, 2], [14, 69, 2],
+  [18, 71, 2], [20, 74, 2], [22, 77, 4], [28, 76, 2], [30, 74, 2],
+];
+
+const GARAGE: Song = {
+  bpm: 104,
+  play(a, step, t, sd) {
+    const s16 = step % 16;
+    const bar = Math.floor(step / 16) % 8;
+    const [root, chord] = GARAGE_CHORDS[Math.floor(bar / 2) % 4];
+    // Relaxed swing: push every off-beat 16th a little late.
+    const tt = s16 % 2 === 1 ? t + sd * 0.28 : t;
+    // Drums: kick on 1 and the "and" of 2, rim clap on 2 and 4, soft shuffled hats.
+    if (s16 === 0 || s16 === 6 || (s16 === 10 && bar % 2 === 1)) a.kick(t, 0.5);
+    if (s16 === 4 || s16 === 12) a.snare(t, 0.16);
+    if (s16 % 2 === 0) a.hat(tt, 0.06);
+    else if (s16 === 15) a.hat(tt, 0.05, true);
+    // Round bass
+    for (const [st, semi] of GARAGE_BASS) if (st === s16) a.note(root + semi, tt, sd * 1.7, 'triangle', 0.2);
+    // Electric-piano style chord stabs on the off-beats
+    if (s16 === 2 || s16 === 7 || s16 === 10) {
+      for (const n of chord) a.note(root + 24 + n, tt, sd * 1.2, 'triangle', 0.028);
+    }
+    // Lead: comes in on the second half of the loop
+    if (bar >= 4) {
+      const pos = step % 32;
+      for (const [st, note, len] of GARAGE_LEAD) if (st === pos) a.note(note, tt, sd * len * 0.9, 'square', 0.035);
+    }
+  },
+};
+
+const SONGS: Record<Track, Song> = { title: TITLE, drive: DRIVE, garage: GARAGE };
 
 export const audio = new AudioEngine();
 

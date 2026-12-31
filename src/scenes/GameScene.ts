@@ -76,6 +76,8 @@ export class GameScene extends Phaser.Scene {
   /** Which stage's garage was last visited (one visit each). */
   private garageVisited = -1;
   private carTexIndex = 0;
+  /** In the garage: the engine stays off until the player leaves. */
+  private shopping = false;
   private nextExtraLife = 0;
   private gameOver = false;
   private civiliansHit = 0;
@@ -182,6 +184,7 @@ export class GameScene extends Phaser.Scene {
     this.cash = cp.cash ?? 0;
     this.scoreSeen = this.score;
     this.garageVisited = -1;
+    this.shopping = false;
     this.applyUpgrades();
     this.objects.onMine = (x, w) => {
       const y = Road.screenAt(w, this.distance);
@@ -317,7 +320,7 @@ export class GameScene extends Phaser.Scene {
     if (this.player.status === 'driving') this.dayNight.advance(dt);
     const loading = this.player.status === 'loading';
     audio.setEngine(
-      (this.player.status === 'driving' || loading) && !this.gameOver,
+      (this.player.status === 'driving' || loading) && !this.gameOver && !this.shopping,
       loading ? 0.12 : this.player.speed / PLAYER.maxSpeed,
       this.player.boat,
     );
@@ -681,6 +684,7 @@ export class GameScene extends Phaser.Scene {
   /** Open the garage shop over the game (pauses this scene until the player leaves). */
   private openGarage(): void {
     if (this.scene.isActive('Garage')) return;
+    this.shopping = true;
     audio.setEngine(false);
     const p = this.player;
     const save = () => {
@@ -723,6 +727,7 @@ export class GameScene extends Phaser.Scene {
         return true;
       },
       leave: () => {
+        this.shopping = false;
         // Roll out of the garage and merge back onto the road.
         p.release(p.x, p.y, Math.max(p.speed * 0.5, PLAYER.cruiseSpeed * 0.7), 1500);
         this.traffic.holdEnemies(4);
