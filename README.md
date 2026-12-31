@@ -24,6 +24,8 @@ npm run dev        # http://localhost:5173 (add --host to reach it from other de
 | Switch special | L | Y |
 | Pause | Esc / P | Menu |
 
+**How to Play** (main menu and pause menu) explains the rules, the road, weapons, enemies and the garage.
+
 Every binding except steering and pause can be changed on the in-game **Controls** screen.
 Settings, bindings and high scores are saved in the browser (localStorage).
 

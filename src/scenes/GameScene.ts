@@ -786,6 +786,7 @@ export class GameScene extends Phaser.Scene {
     this.pauseMenu = new Menu(this, GAME_WIDTH / 2, 320, [
       { label: () => 'RESUME', select: () => this.setPaused(false) },
       { label: () => 'RESTART', select: () => this.scene.restart() },
+      { label: () => 'HOW TO PLAY', select: () => this.scene.launch('HowToPlay', { from: 'Game' }) },
       { label: () => 'CONTROLS', select: () => this.scene.launch('Controls', { from: 'Game' }) },
       { label: () => 'SETTINGS', select: () => this.scene.launch('Settings', { from: 'Game' }) },
       { label: () => 'QUIT TO TITLE', select: () => this.scene.start('Title') },

@@ -92,15 +92,16 @@ export class TitleScene extends Phaser.Scene {
             ]
           : []),
         { label: () => (checkpoint ? 'NEW GAME' : 'START MISSION'), select: () => this.startGame() },
+        { label: () => 'HOW TO PLAY', select: () => this.scene.launch('HowToPlay', { from: 'Title' }) },
         { label: () => 'CONTROLS', select: () => this.scene.launch('Controls', { from: 'Title' }) },
         { label: () => 'SETTINGS', select: () => this.scene.launch('Settings', { from: 'Title' }) },
       ],
-      checkpoint ? 38 : 44,
+      checkpoint ? 32 : 38,
       22,
     );
     if (checkpoint) {
       this.add
-        .text(GAME_WIDTH / 2, 474 + 19, `SCORE ${checkpoint.score.toLocaleString('en-US')}`, {
+        .text(GAME_WIDTH / 2, 474 + 16, `SCORE ${checkpoint.score.toLocaleString('en-US')}`, {
           fontFamily: FONT,
           fontSize: '11px',
           color: COLORS.uiDim,
@@ -111,7 +112,7 @@ export class TitleScene extends Phaser.Scene {
     this.menu.container.setDepth(60);
 
     this.prompt = this.add
-      .text(GAME_WIDTH / 2, 640, '', {
+      .text(GAME_WIDTH / 2, 668, '', {
         fontFamily: FONT,
         fontSize: '13px',
         color: COLORS.uiDim,
@@ -123,7 +124,7 @@ export class TitleScene extends Phaser.Scene {
       .setDepth(60);
 
     this.soundHint = this.add
-      .text(GAME_WIDTH / 2, 690, 'PRESS ANY KEY OR CLICK TO ENABLE SOUND', {
+      .text(GAME_WIDTH / 2, 716, 'PRESS ANY KEY OR CLICK TO ENABLE SOUND', {
         fontFamily: FONT,
         fontSize: '12px',
         color: '#ffd23f',
