@@ -2,7 +2,7 @@ import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH } from '../config';
 import { InputManager } from '../input/InputManager';
 import { Road } from '../road/Road';
-import { loadScores } from '../systems/HighScores';
+import { loadScores, loadWins } from '../systems/HighScores';
 import { scoreRow, TABLE_HEADER } from './GameOverScene';
 import { type Checkpoint, loadCheckpoint } from '../systems/Progress';
 import { audio } from '../audio/Audio';
@@ -59,8 +59,9 @@ export class TitleScene extends Phaser.Scene {
 
     // Top five from the saved table.
     const scores = loadScores().slice(0, 5);
+    const wins = loadWins();
     this.add
-      .text(GAME_WIDTH / 2, 322, 'TOP AGENTS', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: COLORS.uiAccent })
+      .text(GAME_WIDTH / 2, 322, wins > 0 ? `TOP AGENTS     ★ MISSIONS COMPLETE: ${wins}` : 'TOP AGENTS', { fontFamily: FONT, fontSize: '13px', fontStyle: 'bold', color: COLORS.uiAccent })
       .setOrigin(0.5)
       .setDepth(60);
     this.add

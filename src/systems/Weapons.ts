@@ -7,6 +7,17 @@ import type { InputState } from '../input/InputManager';
 import type { PlayerCar } from '../entities/PlayerCar';
 import type { Drone } from '../entities/Drone';
 import type { Vehicle } from '../entities/Vehicle';
+import type { Boss } from '../entities/Boss';
+
+/** A missile homing on the boss's open weak point. */
+interface BossAim {
+  kind: 'boss';
+  readonly alive: boolean;
+  readonly x: number;
+  readonly y: number;
+}
+
+type Target = Drone | Vehicle | BossAim;
 import type { Traffic } from './Traffic';
 import type { Effects } from './Effects';
 
@@ -35,7 +46,7 @@ interface Missile {
   y: number;
   angle: number;
   life: number;
-  target: Drone | Vehicle | null;
+  target: Target | null;
   sprite: Phaser.GameObjects.Image;
 }
 
@@ -127,6 +138,28 @@ export class Weapons {
     if (!this.selected) this.selected = 'oil';
   }
 
+  /** The boss, while one is on the road. */
+  private boss: Boss | null = null;
+  private bossAim: BossAim | null = null;
+
+  setBoss(boss: Boss | null): void {
+    this.boss = boss;
+    this.bossAim = boss
+      ? {
+          kind: 'boss',
+          get alive() {
+            return boss.alive && boss.aim !== null;
+          },
+          get x() {
+            return boss.aim?.x ?? boss.x;
+          },
+          get y() {
+            return boss.aim?.y ?? boss.y;
+          },
+        }
+      : null;
+  }
+
   update(input: InputState, dt: number, distance: number, player: PlayerCar): void {
     const driving = player.status === 'driving';
     const pw = Road.worldAt(player.y, distance);
@@ -211,6 +244,7 @@ export class Weapons {
             if (done) break;
           }
         }
+        if (!done && this.boss) done = this.boss.bulletAt(b.x, y);
         if (!done) done = this.objects.shootMine(b.x, b.w);
       }
       if (done) {
@@ -257,9 +291,9 @@ export class Weapons {
     this.missiles.push({ x, y, angle: -Math.PI / 2, life: WEAPONS.missileLife, target: this.pickTarget(x, y, distance), sprite });
   }
 
-  /** Prefer drones; otherwise the nearest enemy vehicle ahead. */
-  private pickTarget(x: number, y: number, distance: number): Drone | Vehicle | null {
-    let best: Drone | Vehicle | null = null;
+  /** Prefer drones, then the boss's open weak point, then the nearest enemy vehicle ahead. */
+  private pickTarget(x: number, y: number, distance: number): Target | null {
+    let best: Target | null = null;
     let bestD = Infinity;
     for (const d of this.traffic.drones) {
       if (!d.alive) continue;
@@ -270,6 +304,7 @@ export class Weapons {
       }
     }
     if (best) return best;
+    if (this.bossAim?.alive) return this.bossAim;
     for (const v of this.traffic.vehicles) {
       if (!v.alive || !v.hostile) continue;
       const vy = Road.screenAt(v.w, distance);
@@ -283,8 +318,8 @@ export class Weapons {
     return best;
   }
 
-  private targetPos(t: Drone | Vehicle, distance: number): [number, number] {
-    if ('shadow' in t) return [t.x, t.y];
+  private targetPos(t: Target, distance: number): [number, number] {
+    if ('shadow' in t || t.kind === 'boss') return [t.x, t.y];
     return [t.x, Road.screenAt(t.w, distance)];
   }
 
@@ -292,7 +327,7 @@ export class Weapons {
     for (let i = this.missiles.length - 1; i >= 0; i--) {
       const m = this.missiles[i];
       m.life -= dt;
-      if (m.target && !m.target.alive) m.target = null;
+      if (m.target && !m.target.alive) m.target = this.bossAim?.alive ? this.bossAim : null;
 
       if (m.target) {
         const [tx, ty] = this.targetPos(m.target, distance);
@@ -312,6 +347,12 @@ export class Weapons {
           hit = true;
           break;
         }
+      }
+      if (!hit && this.boss?.missileAt(m.x, m.y)) {
+        // The boss makes its own explosion.
+        m.sprite.destroy();
+        this.missiles.splice(i, 1);
+        continue;
       }
       if (!hit) {
         for (const v of this.traffic.vehicles) {

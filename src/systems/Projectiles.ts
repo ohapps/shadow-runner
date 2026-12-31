@@ -8,6 +8,8 @@ interface Bullet {
   x: number;
   w: number;
   speed: number;
+  /** Sideways drift (screen px/s), for spread shots. */
+  vx: number;
   owner: Vehicle | null;
   sprite: Phaser.GameObjects.Image;
 }
@@ -49,10 +51,10 @@ export class Projectiles {
     this.scene = scene;
   }
 
-  fireBullet(x: number, w: number, speed: number, owner: Vehicle | null): void {
+  fireBullet(x: number, w: number, speed: number, owner: Vehicle | null, vx = 0, quiet = false): void {
     const sprite = (this.bulletPool.pop() ?? this.scene.add.image(0, 0, 'enemy-bullet').setDepth(DEPTH.fx - 3)).setVisible(true);
-    this.bullets.push({ x, w, speed, owner, sprite });
-    audio.sfx('enemyShot', x);
+    this.bullets.push({ x, w, speed, vx, owner, sprite });
+    if (!quiet) audio.sfx('enemyShot', x);
   }
 
   /** Drop a bomb from screen (fromX, fromY) onto ground point (x, w). */
@@ -70,6 +72,7 @@ export class Projectiles {
       if (this.clearRequested) break;
       const b = this.bullets[i];
       b.w += b.speed * dt;
+      b.x += b.vx * dt;
       const y = Road.screenAt(b.w, distance);
       b.sprite.setPosition(b.x, y);
       if (y > GAME_HEIGHT + 20 || y < -40 || b.x < -10 || b.x > GAME_WIDTH + 10 || hooks.bulletAt(b.x, b.w, BULLET_R, b.owner)) {

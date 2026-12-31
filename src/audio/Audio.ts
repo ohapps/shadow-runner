@@ -31,7 +31,7 @@ export type Sfx =
   | 'menuSelect'
   | 'menuBack';
 
-export type Track = 'title' | 'drive' | 'garage';
+export type Track = 'title' | 'drive' | 'garage' | 'boss' | 'ending';
 
 const SCREEN_W = 480;
 
@@ -467,7 +467,64 @@ const GARAGE: Song = {
   },
 };
 
-const SONGS: Record<Track, Song> = { title: TITLE, drive: DRIVE, garage: GARAGE };
+/** "Iron Tide": an original boss theme. Pounding D minor, a chromatic climb every 4 bars. */
+const BOSS_ROOTS = [38, 38, 34, 36, 38, 38, 41, 40]; // Dm Dm Bb C Dm Dm F E
+const BOSS: Song = {
+  bpm: 152,
+  play(a, step, t, sd) {
+    const s16 = step % 16;
+    const bar = Math.floor(step / 16) % 8;
+    const root = BOSS_ROOTS[bar];
+    // Drums: four on the floor with a snare on 2 and 4 and rolling sixteenths at the end of each phrase.
+    if (s16 % 4 === 0) a.kick(t, 0.8);
+    if (s16 === 4 || s16 === 12) a.snare(t, 0.32);
+    if (bar % 4 === 3 && s16 >= 12) a.snare(t, 0.18);
+    a.hat(t, s16 % 2 === 0 ? 0.08 : 0.05);
+    // Galloping bass: root, root, octave.
+    const gallop = [0, 0, 12, 0];
+    a.note(root + gallop[s16 % 4], t, sd * 0.9, 'sawtooth', 0.14);
+    // Brass-like stabs on the off-beats.
+    if (s16 === 2 || s16 === 6 || s16 === 10) {
+      for (const n of [12, 15, 19]) a.note(root + n + 12, t, sd * 1.4, 'square', 0.026);
+    }
+    // Alarm lead in the second half: a falling minor figure.
+    if (bar >= 4 && s16 % 4 === 0) {
+      const fig = [26, 25, 22, 20];
+      a.note(root + fig[(s16 / 4) % 4] + 12, t, sd * 3.2, 'triangle', 0.09);
+    }
+  },
+};
+
+/** "Sunrise Run": an original ending theme. Bright, major and unhurried. */
+const ENDING_CHORDS: Array<[number, number[]]> = [
+  [43, [0, 4, 7]], // G
+  [38, [0, 4, 7]], // D
+  [40, [0, 3, 7]], // Em
+  [36, [0, 4, 7]], // C
+];
+const ENDING_LEAD = [71, 74, 79, 78, 76, 74, 71, 72, 74, 76, 74, 71, 69, 67, 69, 71];
+const ENDING: Song = {
+  bpm: 100,
+  play(a, step, t, sd) {
+    const s16 = step % 16;
+    const bar = Math.floor(step / 16) % 8;
+    const [root, chord] = ENDING_CHORDS[bar % 4];
+    if (s16 === 0) {
+      for (const n of chord) a.note(root + 12 + n, t, sd * 15, 'triangle', 0.05);
+      a.note(root, t, sd * 15, 'sine', 0.18);
+    }
+    if (s16 === 0 || s16 === 8) a.kick(t, 0.4);
+    if (s16 === 4 || s16 === 12) a.snare(t, 0.12);
+    if (s16 % 2 === 0) a.hat(t, 0.05);
+    // Arpeggio
+    const arp = [0, chord[1], 7, 12];
+    if (s16 % 2 === 1) a.note(root + 24 + arp[((s16 - 1) / 2) % 4], t, sd * 1.2, 'square', 0.022);
+    // Melody: one note per beat in the second half.
+    if (bar >= 4 && s16 % 4 === 0) a.note(ENDING_LEAD[((bar - 4) * 4 + s16 / 4) % ENDING_LEAD.length], t, sd * 3.6, 'triangle', 0.1);
+  },
+};
+
+const SONGS: Record<Track, Song> = { title: TITLE, drive: DRIVE, garage: GARAGE, boss: BOSS, ending: ENDING };
 
 export const audio = new AudioEngine();
 

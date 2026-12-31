@@ -12,7 +12,21 @@ import {
   smoothstep,
 } from './pieces';
 import { zoneForStrip } from './zones';
-import { difficultyAt, FINISH_RUN_IN, FINISH_RUN_OUT, GARAGE, pastFinish, STAGE_LENGTH, stageEnd, stageIndexAt } from './stages';
+import {
+  ARENA_START,
+  difficultyAt,
+  FINAL_INDEX,
+  finishLinesBetween,
+  FINISH_RUN_IN,
+  FINISH_RUN_OUT,
+  GARAGE,
+  pastFinish,
+  stageEnd,
+  stageIndexAt,
+} from './stages';
+
+/** Half-width of the boss arena: nearly the whole screen. */
+export const ARENA_HALF = 192;
 
 /** What the drivable span is made of. */
 export type Surface = 'road' | 'ramp' | 'water';
@@ -148,8 +162,20 @@ export class Road {
     let last = this.pieces[this.pieces.length - 1];
     while (last.start + last.length < untilW) {
       const start = last.start + last.length;
-      // Every stage ends at a finish line on plain straight road.
-      const finish = stageEnd(stageIndexAt(start));
+      const si = stageIndexAt(start);
+      // Final stage: past the arena gate the road is one long, wide straight.
+      if (si === FINAL_INDEX && start >= ARENA_START - FINISH_RUN_IN) {
+        const wide = { center: GAME_WIDTH / 2, halfWidth: ARENA_HALF };
+        const opening = last.to.halfWidth < ARENA_HALF - 1 || Math.abs(last.to.center - wide.center) > 1;
+        last = opening
+          ? { kind: 'straight', start, length: 900, from: last.to, to: wide }
+          : buildStraight(start, wide, 4000);
+        this.pieces.push(last);
+        continue;
+      }
+      // Every stage ends at a finish line on plain straight road; the final
+      // stage's features stop at the arena gate.
+      const finish = si === FINAL_INDEX ? ARENA_START : stageEnd(si);
       const room = finish - FINISH_RUN_IN - start;
       const difficulty = Road.difficultyAt(start);
       const forced = this.forced.shift();
@@ -161,7 +187,7 @@ export class Road {
       } else {
         // Doesn't fit before the finish: straight road through the line and a bit beyond.
         if (forced) this.forced.unshift(forced);
-        piece = buildStraight(start, last.to, finish - start + FINISH_RUN_OUT);
+        piece = buildStraight(start, last.to, finish - start + (si === FINAL_INDEX ? FINISH_RUN_IN : FINISH_RUN_OUT));
       }
       last = piece;
       this.pieces.push(last);
@@ -431,8 +457,7 @@ export class Road {
     const bottom = Road.worldAt(GAME_HEIGHT + 60, distance);
     let used = 0;
     // Garages after each finish line: a sign at the turn-off, and the building over the pit lane.
-    for (let k = Math.max(1, Math.floor((bottom - GARAGE.roof1) / STAGE_LENGTH)); k * STAGE_LENGTH + 60 <= top; k++) {
-      const base = k * STAGE_LENGTH;
+    for (const base of finishLinesBetween(bottom - GARAGE.roof1 - 60, top - 60)) {
       const signY = Road.screenAt(base + GARAGE.branch - 40, distance);
       if (signY > -40 && signY < GAME_HEIGHT + 40) {
         const sx = GARAGE.laneRight + 40;
@@ -469,8 +494,8 @@ export class Road {
       const t = this.bannerTexts[used++];
       if (t) t.setText('GARAGE').setFontSize(13).setAlign('center').setPosition((x0 + x1) / 2, (y0 + y1) / 2).setVisible(true);
     }
-    for (let k = Math.max(1, Math.ceil(bottom / STAGE_LENGTH)); k * STAGE_LENGTH <= top; k++) {
-      const w = k * STAGE_LENGTH;
+    for (const w of finishLinesBetween(bottom, top)) {
+      const k = stageIndexAt(w);
       const y = Road.screenAt(w, distance);
       const r = this.sample(w, this.scratch);
       const sq = 8;

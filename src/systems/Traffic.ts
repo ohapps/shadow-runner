@@ -44,6 +44,8 @@ export class Traffic {
   readonly drones: Drone[] = [];
   readonly projectiles: Projectiles;
 
+  /** Boss fight: no regular traffic or enemies spawn (the boss sends its own). */
+  bossMode = false;
   private civTimer = 1;
   private truckTimer: number = TRAFFIC.supplyFirst;
   private enemyTimer = 0;
@@ -147,7 +149,7 @@ export class Traffic {
   // Spawning
 
   private spawnTick(dt: number, distance: number, player: PlayerCar, difficulty: number): void {
-    if (player.status !== 'driving') return;
+    if (player.status !== 'driving' || this.bossMode) return;
 
     const run = distance - this.origin;
     if (run > TRAFFIC.civilianStart) {
@@ -239,6 +241,19 @@ export class Traffic {
       return true;
     }
     return false;
+  }
+
+  /** Put a vehicle on the road at an exact spot (the boss launching Bruisers, a supply truck). */
+  addVehicle(kind: VehicleKind, x: number, w: number, speed: number): Vehicle {
+    const v = new Vehicle(this.scene, kind, x, w, speed, 0.5);
+    this.vehicles.push(v);
+    if (kind === 'truck') this.events.truckIncoming();
+    return v;
+  }
+
+  /** Launch a drone from screen (x, y). */
+  addDrone(x: number, distance: number): void {
+    this.drones.push(new Drone(this.scene, x, Road.difficultyAt(distance)));
   }
 
   // ------------------------------------------------------------------

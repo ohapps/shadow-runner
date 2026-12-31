@@ -12,9 +12,30 @@ export interface ScoreEntry {
   continues?: number;
   /** Run id: a continued run replaces its own entry instead of adding another. */
   runId?: string;
+  /** The run beat the final boss (shown as a star). */
+  won?: boolean;
 }
 
 const KEY = 'shadow-runner.highscores.v1';
+const WINS_KEY = 'shadow-runner.wins.v1';
+
+/** How many times the final boss has been beaten on this machine. */
+export function loadWins(): number {
+  try {
+    const n = Number(localStorage.getItem(WINS_KEY));
+    return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function recordWin(): void {
+  try {
+    localStorage.setItem(WINS_KEY, String(loadWins() + 1));
+  } catch {
+    /* ignore */
+  }
+}
 export const MAX_ENTRIES = 10;
 
 const DEFAULTS: ScoreEntry[] = [
@@ -75,7 +96,14 @@ export function addScore(entry: ScoreEntry): { list: ScoreEntry[]; rank: number 
   if (entry.runId) {
     const own = list.findIndex((e) => e.runId === entry.runId);
     if (own >= 0) {
-      if (list[own].score >= entry.score) return { list, rank: own };
+      if (list[own].score >= entry.score) {
+        // Not a higher score, but a win still earns its star.
+        if (entry.won && !list[own].won) {
+          list[own].won = true;
+          save(list);
+        }
+        return { list, rank: own };
+      }
       list.splice(own, 1);
     }
   }

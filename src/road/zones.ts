@@ -1,4 +1,4 @@
-import { STAGE_LENGTH, stage, stageIndexAt } from './stages';
+import { stage, stageEnd, stageIndexAt } from './stages';
 
 /**
  * Terrain zones (Phase 6). The world cycles through themed regions; each
@@ -46,10 +46,17 @@ export const ZONES: Zone[] = [
     medianProps: ['pine', 'snowdrift', 'snow-rock'],
     grip: 0.6,
   },
+  {
+    name: 'IRON HARBOR',
+    ground: 0x5a5e64,
+    groundAlt: 0x52565c,
+    shore: 0x7a7e84,
+    props: ['container-red', 'container-blue', 'container-green', 'crate', 'crate', 'drum', 'bollard', 'floodlight'],
+    medianProps: ['bollard', 'crate', 'drum'],
+    grip: 1,
+  },
 ];
 
-/** Each stage is one zone. */
-export const ZONE_LENGTH = STAGE_LENGTH;
 /** Width of the dithered band where one zone turns into the next. */
 const BLEND = 360;
 
@@ -66,8 +73,8 @@ export function zoneAt(w: number): Zone {
  * inside the blend band before a boundary, strips increasingly pick the next zone.
  */
 export function zoneForStrip(w: number, rand: number): Zone {
-  const into = Math.max(0, w) % ZONE_LENGTH;
-  const toNext = ZONE_LENGTH - into;
+  // Each stage is one zone, so zones change at finish lines.
+  const toNext = stageEnd(stageIndexAt(Math.max(0, w))) - w;
   if (toNext < BLEND && rand > toNext / BLEND) return zoneAt(w + BLEND);
   return zoneAt(w);
 }

@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { COLORS, GAME_HEIGHT, GAME_WIDTH, RULES } from '../config';
 import { InputManager } from '../input/InputManager';
-import { addScore, loadScores, qualifies, type ScoreEntry } from '../systems/HighScores';
+import { addScore, entryForRun, loadScores, qualifies, type ScoreEntry } from '../systems/HighScores';
 import { audio } from '../audio/Audio';
 import type { Checkpoint } from '../systems/Progress';
 import { stage } from '../road/stages';
@@ -23,6 +23,11 @@ export interface GameOverData {
   stage: number;
   /** Where a continue would restart; absent = no continue offered. */
   checkpoint?: Checkpoint;
+  /** The final boss was beaten in this run (from the ending, or a later Overtime game over). */
+  won?: boolean;
+  /** Run identity when there's no checkpoint (straight from the ending). */
+  runId?: string;
+  continues?: number;
 }
 
 /**
@@ -62,7 +67,11 @@ export class GameOverScene extends Phaser.Scene {
       civilians: data.civilians ?? 0,
       stage: data.stage ?? 1,
       checkpoint: data.checkpoint,
+      won: data.won ?? data.checkpoint?.won ?? false,
+      runId: data.runId ?? data.checkpoint?.runId,
+      continues: data.continues ?? data.checkpoint?.continues ?? 0,
     };
+    const finished = data.won === true && !data.checkpoint;
     this.inputs = new InputManager(this);
     this.readyAt = this.time.now + 700; // don't skip on a button still held from the game
     this.letterTexts = [];
@@ -70,11 +79,11 @@ export class GameOverScene extends Phaser.Scene {
     this.continueLayer = undefined;
 
     this.add
-      .text(GAME_WIDTH / 2, 90, 'MISSION FAILED', {
+      .text(GAME_WIDTH / 2, 90, finished ? 'MISSION COMPLETE' : this.data_.won ? 'OVERTIME OVER' : 'MISSION FAILED', {
         fontFamily: FONT,
-        fontSize: '40px',
+        fontSize: finished ? '34px' : '40px',
         fontStyle: 'bold',
-        color: '#ff5a3c',
+        color: finished ? '#3fff8a' : '#ff5a3c',
         stroke: '#000000',
         strokeThickness: 6,
       })
@@ -89,7 +98,7 @@ export class GameOverScene extends Phaser.Scene {
         color: COLORS.ui,
       })
       .setOrigin(0.5);
-    const stats = [`STAGE ${d.stage}`, `${d.miles.toFixed(1)} MI`, `TAKEDOWNS ${d.takedowns}`];
+    const stats = [`${d.won ? '★ ' : ''}STAGE ${d.stage}`, `${d.miles.toFixed(1)} MI`, `TAKEDOWNS ${d.takedowns}`];
     if (d.civilians > 0) stats.push(`CIVILIANS HIT ${d.civilians}`);
     this.add
       .text(GAME_WIDTH / 2, 188, stats.join('    '), { fontFamily: FONT, fontSize: '13px', color: COLORS.uiDim })
@@ -156,7 +165,7 @@ export class GameOverScene extends Phaser.Scene {
     this.continueLayer = undefined;
     this.readyAt = Math.max(this.readyAt, this.time.now + 250);
     const d = this.data_;
-    if (qualifies(d.score, d.checkpoint?.runId)) {
+    if (qualifies(d.score, d.runId) || (d.won && d.runId && entryForRun(d.runId) && !entryForRun(d.runId)?.won)) {
       this.mode = 'entry';
       // Start from the last initials used on this machine.
       const last = safeGet(NAME_KEY) ?? 'AAA';
@@ -169,7 +178,7 @@ export class GameOverScene extends Phaser.Scene {
       this.entryLayer.setVisible(false);
       // A continued run that didn't beat its own entry: point that entry out.
       const list = loadScores();
-      const runId = d.checkpoint?.runId;
+      const runId = d.runId;
       this.showTable(list, runId ? list.findIndex((e) => e.runId === runId) : -1);
     }
   }
@@ -307,8 +316,9 @@ export class GameOverScene extends Phaser.Scene {
       takedowns: d.takedowns,
       date: new Date().toISOString().slice(0, 10),
       stage: d.stage,
-      continues: d.checkpoint?.continues ?? 0,
-      runId: d.checkpoint?.runId,
+      continues: d.continues ?? 0,
+      runId: d.runId,
+      won: d.won || undefined,
     };
     const { list, rank } = addScore(entry);
     audio.sfx(rank >= 0 ? 'extraLife' : 'menuSelect');
@@ -366,7 +376,7 @@ export const TABLE_HEADER = formatRow('#', 'NAME', 'SCORE', 'STAGE', 'CONT');
 export function scoreRow(i: number, e: ScoreEntry): string {
   return formatRow(
     `${i + 1}`,
-    e.name,
+    e.won ? `${e.name}★` : e.name,
     e.score.toLocaleString('en-US'),
     e.stage ? `${e.stage}` : '-',
     e.continues === undefined ? '-' : `${e.continues}`,

@@ -192,7 +192,79 @@ function riverSign(scene: Phaser.Scene): void {
   g.destroy();
 }
 
+/** Iron Harbor (final stage): shipping containers, crates, drums, bollards and floodlight masts. */
+function harborProps(scene: Phaser.Scene): void {
+  // Shipping containers in three colours, seen from above: ribbed roofs.
+  for (const [key, body, rib] of [
+    ['container-red', 0x9a3328, 0x7a251d],
+    ['container-blue', 0x24508f, 0x1a3b6b],
+    ['container-green', 0x2f6e46, 0x225233],
+  ] as const) {
+    const g = make(scene);
+    g.fillStyle(0x000000, 0.3);
+    g.fillRect(3, 3, 24, 56);
+    g.fillStyle(body);
+    g.fillRect(0, 0, 24, 56);
+    g.fillStyle(rib);
+    for (let y = 3; y < 54; y += 5) g.fillRect(2, y, 20, 2);
+    g.fillStyle(0xd8d8d8, 0.6);
+    g.fillRect(0, 0, 24, 2);
+    g.fillRect(0, 54, 24, 2);
+    g.generateTexture(key, 28, 60);
+    g.destroy();
+  }
+  {
+    const g = make(scene);
+    g.fillStyle(0x000000, 0.28);
+    g.fillRect(3, 3, 16, 16);
+    g.fillStyle(0x8a6334);
+    g.fillRect(0, 0, 16, 16);
+    g.lineStyle(2, 0x5e4222);
+    g.strokeRect(1, 1, 14, 14);
+    g.lineBetween(2, 2, 14, 14);
+    g.generateTexture('crate', 20, 20);
+    g.destroy();
+  }
+  {
+    const g = make(scene);
+    g.fillStyle(0x000000, 0.28);
+    g.fillCircle(9, 9, 7);
+    g.fillStyle(0x2f63a8);
+    g.fillCircle(7, 7, 7);
+    g.fillStyle(0x4a82c8);
+    g.fillCircle(7, 7, 4);
+    g.fillStyle(0x1d3f6e);
+    g.fillCircle(8, 6, 1.5);
+    g.generateTexture('drum', 17, 17);
+    g.destroy();
+  }
+  {
+    const g = make(scene);
+    g.fillStyle(0x000000, 0.3);
+    g.fillCircle(7, 7, 5);
+    g.fillStyle(0xf2c230);
+    g.fillCircle(5, 5, 5);
+    g.fillStyle(0x222222);
+    g.fillCircle(5, 5, 2);
+    g.generateTexture('bollard', 12, 12);
+    g.destroy();
+  }
+  {
+    // Floodlight mast seen from above: a lamp head on a long shadow.
+    const g = make(scene);
+    g.fillStyle(0x000000, 0.25);
+    g.fillRect(10, 8, 4, 22);
+    g.fillStyle(0x4a505c);
+    g.fillRect(4, 2, 16, 8);
+    g.fillStyle(0xfff1b0);
+    g.fillRect(6, 4, 12, 4);
+    g.generateTexture('floodlight', 24, 32);
+    g.destroy();
+  }
+}
+
 function zoneProps(scene: Phaser.Scene): void {
+  harborProps(scene);
   // ---- Red Mesa (desert) ----
   {
     const g = make(scene);

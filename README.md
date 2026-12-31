@@ -60,9 +60,25 @@ and saves a checkpoint: the next stage and your score at that moment.
 - The title screen offers **CONTINUE – STAGE N** even after the browser is closed.
 - The high-score table shows the stage reached and how many continues the run used. A continued
   run updates its own entry instead of adding a new one.
-- Stages 1–6 introduce the road features and enemies in turn. After that, stages (each with a
-  checkpoint and garage) keep coming forever, each harder than the last, until surviving is nearly
-  impossible. There is no final stage yet.
+- Stages 1–6 introduce the road features and enemies in turn; stages 7–9 mix everything together.
+
+## The final stage
+
+Stage 10, **The Last Road**, runs through Iron Harbor at night. Partway in, the road opens into a
+wide arena and the **Juggernaut** arrives: an armored command truck with a three-phase health bar.
+
+1. **Turrets:** shoot the two rear turrets. They fire spreads back at you, and drums roll off the deck.
+2. **Hangar:** the bay door opens to launch drones and Bruisers. It can only be hit while open.
+   Mines drop behind it. A supply truck arrives when the hangar falls.
+3. **Core:** the reactor is exposed. It brakes hard to ram you (it flashes red first), swerves and
+   fires fans of shots.
+
+Bullets only hurt the current weak point. Sky Darts hit it for heavy damage, so stock up in the
+last garage. Destroying it completes the mission: a final tally (25,000 for the boss, 5,000 per
+spare car, 20,000 for no continues), the ending and credits. Winning runs get a ★ in the table.
+
+After the credits, choose **FINISH** to enter your score, or **OVERTIME** to keep driving into
+endless stages (11+) with your score, cars and upgrades. Overtime gets harder every stage.
 
 ## Build
 

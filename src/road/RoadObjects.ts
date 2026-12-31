@@ -21,10 +21,11 @@ const HIT: Partial<Record<RoadObjectKind, { hw: number; hh: number }>> = {
   barrier: { hw: 12, hh: 6 },
   oil: { hw: 13, hh: 8 },
   mine: { hw: 9, hh: 9 },
+  barrel: { hw: 9, hh: 9 },
 };
 
 /** Hazards that block the way (AI steers around them; touching one is fatal). */
-const SOLID = (k: RoadObjectKind) => k === 'barrier' || k === 'mine';
+const SOLID = (k: RoadObjectKind) => k === 'barrier' || k === 'mine' || k === 'barrel';
 
 /**
  * Spawns roadside signs and on-road hazards emitted by the road generator,
@@ -122,6 +123,19 @@ export class RoadObjects {
     this.active.push({ kind: spec.kind, w: spec.w, sprite, used: false, playerMade: false });
   }
 
+  /** Drop a drum or mine on the road at screen x, world w (the boss's deck drops). */
+  drop(kind: 'barrel' | 'mine', x: number, w: number): void {
+    const sprite = this.acquire(kind).setPosition(x, 0).setDepth(kind === 'mine' ? DEPTH.ground + 2 : DEPTH.cars - 1).setVisible(true);
+    sprite.setRotation(0);
+    this.active.push({ kind, w, sprite, used: false, playerMade: false });
+  }
+
+  /** Remove every hazard (the boss arena is cleared for the victory lap). */
+  clearAll(): void {
+    for (let i = this.active.length - 1; i >= 0; i--) this.release(i);
+    this.pending = [];
+  }
+
   /** Oil-slick special: drop a patch at screen x, world w. */
   addSlick(x: number, w: number): void {
     const sprite = this.acquire('oil').setPosition(x, 0).setDepth(DEPTH.ground + 1).setVisible(true);
@@ -141,8 +155,8 @@ export class RoadObjects {
       if (!hit || o.used || o.playerMade) continue;
       if (Math.abs(o.w - w) > hit.hh + halfH) continue;
       if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
-      if (o.kind === 'barrier') {
-        // The player smashes through barriers (taking damage for it).
+      if (o.kind === 'barrier' || o.kind === 'barrel') {
+        // The player smashes through barriers and drums (taking damage for it).
         const bx = o.sprite.x;
         const bw = o.w;
         this.release(i);
@@ -170,7 +184,7 @@ export class RoadObjects {
       if (!hit) continue;
       if (Math.abs(o.w - w) > hit.hh + halfH) continue;
       if (Math.abs(o.sprite.x - x) > hit.hw + halfW) continue;
-      if (o.kind === 'barrier') return 'barrier';
+      if (o.kind === 'barrier' || o.kind === 'barrel') return 'barrier';
       if (o.kind === 'mine') {
         this.detonate(i);
         return 'mine';

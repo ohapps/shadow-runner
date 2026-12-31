@@ -133,8 +133,8 @@ export class HowToPlayScene extends Phaser.Scene {
             body: 'Distance, speed, takedowns and stage bonuses score points. 10% of every point is also CASH to spend in the garage. Hitting a civilian costs 500 points.',
           },
           {
-            title: 'HOW FAR CAN YOU GO?',
-            body: 'Stages 1 to 6 bring in new roads and enemies one at a time. After that the stages (and checkpoints) keep coming forever, each harder than the last. There is no finish: see how far you can get.',
+            title: 'THE FINAL STAGE',
+            body: 'Stage 10 ends with the JUGGERNAUT. Destroy it to complete the mission (winning runs get a ★), then FINISH, or keep going in OVERTIME: endless stages that only get harder.',
           },
         ],
       },
@@ -232,6 +232,12 @@ export class HowToPlayScene extends Phaser.Scene {
             title: 'CIVILIANS',
             tag: '-500',
             body: 'Innocent drivers. Don\'t shoot or wreck them.',
+          },
+          {
+            icon: 'boss-hull',
+            title: 'THE JUGGERNAUT',
+            tag: 'BOSS',
+            body: 'Stage 10. Shoot its two turrets, then its hangar while the door is open, then the exposed core. Dodge sideways when it flashes red. Sky Darts hit hard.',
           },
         ],
         footer: 'Push enemies off the road or into hazards for a takedown.\nA red arrow warns of an enemy coming up behind you.',

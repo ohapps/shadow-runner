@@ -21,6 +21,8 @@ export interface HudData {
   /** 1-based stage number and 0..1 progress to its finish line. */
   stage: number;
   stageProgress: number;
+  /** Boss health bar, while a boss is on the road. */
+  boss: { name: string; health: number; phase: number } | null;
 }
 
 export interface StageClearData {
@@ -52,6 +54,10 @@ export class HudScene extends Phaser.Scene {
   private lifeIcons: Phaser.GameObjects.Image[] = [];
   private lastLives = -1;
   private stageText!: Phaser.GameObjects.Text;
+  private bossLayer!: Phaser.GameObjects.Container;
+  private bossFill!: Phaser.GameObjects.Rectangle;
+  private bossLabel!: Phaser.GameObjects.Text;
+  private bossShown = false;
   private stageBar!: Phaser.GameObjects.Rectangle;
   private tally!: Phaser.GameObjects.Container;
 
@@ -80,6 +86,23 @@ export class HudScene extends Phaser.Scene {
         flag.fillStyle((i + j) % 2 === 0 ? 0xffffff : 0x111111);
         flag.fillRect(barX + barW + 6 + i * 3, 46 + j * 3, 3, 3);
       }
+    }
+    // Boss health bar (replaces nothing; sits under the stage strip).
+    {
+      const bx = 40;
+      const bw = GAME_WIDTH - 80;
+      const bg = this.add.rectangle(bx - 4, 60, bw + 8, 24, 0x05070b, 0.8).setOrigin(0).setStrokeStyle(1, 0xff5a3c);
+      this.bossLabel = this.add
+        .text(GAME_WIDTH / 2, 62, 'JUGGERNAUT', { fontFamily: FONT, fontSize: '10px', fontStyle: 'bold', color: '#ff5a3c' })
+        .setOrigin(0.5, 0);
+      const back = this.add.rectangle(bx, 75, bw, 6, 0x3a1010).setOrigin(0);
+      this.bossFill = this.add.rectangle(bx, 75, bw, 6, 0xff5a3c).setOrigin(0);
+      // Ticks where the phases change (turrets | hangar | core).
+      const ticks = this.add.graphics();
+      ticks.fillStyle(0x05070b);
+      for (const f of [120 / 300, 210 / 300]) ticks.fillRect(bx + bw * (1 - f) - 1, 74, 2, 8);
+      this.bossLayer = this.add.container(0, 0, [bg, this.bossLabel, back, this.bossFill, ticks]).setVisible(false);
+      this.bossShown = false;
     }
     // Left of centre so the garage pit lane (right side) stays visible after a stage.
     this.tally = this.add.container(178, 240).setVisible(false);
@@ -201,6 +224,15 @@ export class HudScene extends Phaser.Scene {
 
   private onHud(d: HudData): void {
     this.stageText.setText(`STAGE ${d.stage}`);
+    if (!!d.boss !== this.bossShown) {
+      this.bossShown = !!d.boss;
+      this.bossLayer.setVisible(this.bossShown);
+    }
+    if (d.boss) {
+      this.bossFill.width = (GAME_WIDTH - 80) * d.boss.health;
+      const parts = ['TURRETS', 'HANGAR', 'CORE'];
+      this.bossLabel.setText(`${d.boss.name}  -  ${parts[Math.min(2, d.boss.phase - 1)]}`);
+    }
     this.stageBar.width = (GAME_WIDTH - 76 - 30) * Math.min(1, d.stageProgress);
     this.scoreText.setText(`SCORE ${Math.floor(d.score).toString().padStart(6, '0')}`);
     // Display speed: map px/s to a plausible MPH figure (top speed 200).

@@ -3,6 +3,7 @@ import { buildCarTexture } from './carParts';
 import { emptyUpgrades } from '../systems/Upgrades';
 import { generateVehicleTextures } from './vehicles';
 import { generateEnvironmentTextures } from './environment';
+import { generateBossTextures } from './boss';
 
 /**
  * All Phase 1 art is generated at runtime with Graphics so there are no
@@ -20,6 +21,7 @@ export function generateTextures(scene: Phaser.Scene): void {
   oil(scene);
   generateVehicleTextures(scene);
   generateEnvironmentTextures(scene);
+  generateBossTextures(scene);
 }
 
 /** Diamond warning signs on a post, each with a simple symbol. */

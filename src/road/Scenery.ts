@@ -93,7 +93,7 @@ export class Scenery {
       .setTexture(key)
       .setVisible(true)
       .setPosition(x, 0)
-      .setAngle(this.rng.between(0, 3) * 90)
+      .setAngle(this.rng.between(0, 3) * (key.startsWith('container') ? 180 : 90))
       .setScale(isMedian ? this.rng.realInRange(0.7, 0.95) : this.rng.realInRange(0.8, 1.25));
     this.props.push({ sprite, world });
   }

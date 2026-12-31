@@ -12,7 +12,8 @@ import { SPECIALS, Weapons } from '../systems/Weapons';
 import { DayNight } from '../systems/DayNight';
 import { SupplyStop } from '../systems/SupplyStop';
 import { type Checkpoint, freshCheckpoint, saveCheckpoint } from '../systems/Progress';
-import { STAGE_LENGTH, stage, stageIndexAt, stageProgress, stageStart } from '../road/stages';
+import { ARENA_START, FINAL_INDEX, isOvertime, stage, stageIndexAt, stageProgress, stageStart } from '../road/stages';
+import { Boss, type BossEnv } from '../entities/Boss';
 import { audio } from '../audio/Audio';
 import {
   CASH_PER_POINT,
@@ -78,6 +79,15 @@ export class GameScene extends Phaser.Scene {
   private carTexIndex = 0;
   /** In the garage: the engine stays off until the player leaves. */
   private shopping = false;
+  /** The final boss, while it's on the road. */
+  private boss: Boss | null = null;
+  /** The boss warning has been given (the arena is being cleared). */
+  private bossWarned = false;
+  /** The boss is beaten: the victory sequence is running. */
+  private victory = false;
+  /** Seconds of slow motion left (the boss's death). */
+  private slowmo = 0;
+  private lastBossHit = 0;
   private nextExtraLife = 0;
   private gameOver = false;
   private civiliansHit = 0;
@@ -101,16 +111,20 @@ export class GameScene extends Phaser.Scene {
     lives: 0,
     stage: 1,
     stageProgress: 0,
+    boss: null,
   };
 
   constructor() {
     super('Game');
   }
 
-  /** `checkpoint` continues a run from the start of a stage; omit it for a new game. */
-  create(data?: { checkpoint?: Checkpoint }): void {
+  /**
+   * `checkpoint` continues a run from the start of a stage; omit it for a new
+   * game. `lives` carries the reserve cars into Overtime after the ending.
+   */
+  create(data?: { checkpoint?: Checkpoint; lives?: number }): void {
     const cp = data?.checkpoint ?? freshCheckpoint();
-    const continuing = !!data?.checkpoint;
+    const continuing = !!data?.checkpoint && data.lives === undefined;
     this.checkpoint = { ...cp };
     this.stageIndex = cp.stage;
     this.distance = stageStart(cp.stage);
@@ -121,7 +135,12 @@ export class GameScene extends Phaser.Scene {
     this.paused = false;
     // The scene clock's paused flag survives a restart; make sure it's running.
     this.time.paused = false;
-    this.lives = RULES.startLives;
+    this.lives = data?.lives ?? RULES.startLives;
+    this.boss = null;
+    this.bossWarned = false;
+    this.victory = false;
+    this.slowmo = 0;
+    this.lastBossHit = 0;
     this.nextExtraLife = (Math.floor(cp.score / RULES.extraLifeEvery) + 1) * RULES.extraLifeEvery;
     this.gameOver = false;
     this.lastArmor = 1;
@@ -229,7 +248,7 @@ export class GameScene extends Phaser.Scene {
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
     // Debug: T supply truck, Y fill specials, U repair armor, N next time of day, R river, F finish, G garage.
-    this.toolKeys = [K.T, K.Y, K.U, K.N, K.R, K.F, K.G].map((k) => this.input.keyboard!.addKey(k));
+    this.toolKeys = [K.T, K.Y, K.U, K.N, K.R, K.F, K.G, K.B].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -243,7 +262,7 @@ export class GameScene extends Phaser.Scene {
     audio.muffle(0);
 
     if (continuing) this.traffic.holdEnemies(6);
-    this.time.delayedCall(500, () => this.announceStage(continuing ? 'CONTINUE - ' : ''));
+    this.time.delayedCall(500, () => this.announceStage(continuing ? 'CONTINUE - ' : data?.lives !== undefined ? 'OVERTIME - ' : ''));
 
     // Pause automatically if the tab loses focus.
     this.game.events.on(Phaser.Core.Events.BLUR, this.onBlur, this);
@@ -253,7 +272,11 @@ export class GameScene extends Phaser.Scene {
   update(_time: number, delta: number): void {
     const input = this.inputs.update();
     // Clamp dt so a long frame (tab switch, breakpoint) can't teleport the car.
-    const dt = Math.min(delta, 50) / 1000;
+    let dt = Math.min(delta, 50) / 1000;
+    if (this.slowmo > 0) {
+      this.slowmo -= dt;
+      dt *= 0.3;
+    }
 
     // The debug overlay (and its spawn/cheat keys) only exists in development builds.
     if (input.debugPressed && import.meta.env.DEV) {
@@ -276,6 +299,8 @@ export class GameScene extends Phaser.Scene {
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[3])) this.dayNight.skip();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[4])) this.road.forceNext('river');
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[6])) this.openGarage();
+      // B: jump to the final stage, just before the boss arena.
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[7]) && this.player.status === 'driving') this.jumpToBoss();
     }
 
     if (this.paused) {
@@ -311,6 +336,7 @@ export class GameScene extends Phaser.Scene {
     this.objects.update(this.distance);
     this.traffic.update(dt, this.distance, this.player);
     this.weapons.update(input, dt, this.distance, this.player);
+    this.updateBoss(dt);
 
     this.checkGarage();
     this.checkRoadEdge();
@@ -344,6 +370,7 @@ export class GameScene extends Phaser.Scene {
     this.hud.lives = this.lives;
     this.hud.stage = this.stageIndex + 1;
     this.hud.stageProgress = stageProgress(Road.worldAt(PLAYER_ANCHOR_Y, this.distance));
+    this.hud.boss = this.boss && !this.boss.gone ? { name: this.boss.name, health: this.boss.health, phase: this.boss.phase } : null;
     this.hud.special = this.weapons.specialText;
     this.hud.specialHint =
       this.weapons.availableCount > 1
@@ -403,6 +430,7 @@ export class GameScene extends Phaser.Scene {
     this.traffic.projectiles.forEachLight((x, y, r) => dn.glow(x, y, r, 0.9));
     const blink = Math.floor(this.time.now / 300) % 2 === 0;
     for (const m of this.objects.mines) dn.glow(m.x, m.y, blink ? 22 : 12, 0.9);
+    this.boss?.forEachLight((x, y, r) => dn.glow(x, y, r, 0.9));
     dn.render();
   }
 
@@ -589,6 +617,147 @@ export class GameScene extends Phaser.Scene {
     this.player.sprite.x = this.road.safeX(this.player.x, w);
   }
 
+  // ------------------------------------------------------------------
+  // The final boss
+
+  /** Warn, clear the arena, bring the Juggernaut in and run the fight. */
+  private updateBoss(dt: number): void {
+    if (this.stageIndex !== FINAL_INDEX || this.checkpoint.won || this.gameOver) return;
+    const w = Road.worldAt(PLAYER_ANCHOR_Y, this.distance);
+    if (!this.bossWarned && w > ARENA_START - 2600) {
+      this.bossWarned = true;
+      this.traffic.bossMode = true;
+      this.traffic.stageBreak(4);
+      this.game.events.emit('hud-message', 'WARNING\nJUGGERNAUT APPROACHING', '#ff5a3c', 3200);
+      audio.sfx('alert');
+      audio.music(null);
+      this.inputs.rumble(400, 0.4, 0.4);
+    }
+    if (!this.boss && !this.victory && w > ARENA_START + 400) {
+      this.boss = new Boss(this, GAME_WIDTH / 2, this.bossEnv());
+      this.weapons.setBoss(this.boss);
+      audio.music('boss');
+      this.fx.shake(600, 0.01);
+      this.game.events.emit('hud-message', 'DESTROY THE TURRETS', '#ffb13b', 2600);
+    }
+    const boss = this.boss;
+    if (!boss || boss.gone) return;
+    const r = this.road.sample(Road.worldAt(boss.y, this.distance));
+    boss.setArena(r.outerLeft, r.outerRight);
+    const p = this.player;
+    boss.update(dt, { x: p.x, y: p.y, active: p.status === 'driving' && !p.invulnerable && !this.supplyStop }, this.time.now);
+
+    // Running into the hull: knocked aside, and it hurts (more when it brakes into you).
+    if (p.status === 'driving' && boss.alive) {
+      const b = boss.rect;
+      if (Math.abs(p.x - b.x) < b.hw + 11 && Math.abs(p.y - b.y) < b.hh + 22) {
+        const left = b.x - b.hw - 16;
+        const right = b.x + b.hw + 16;
+        const toLeft = Math.abs(p.x - left) < Math.abs(p.x - right) ? left > r.outerLeft + 14 : right > r.outerRight - 14;
+        const nx = toLeft ? left : right;
+        p.bounce(nx, toLeft ? -260 : 260, 0.8);
+        this.damagePlayer(boss.ramming ? 30 : 15, true);
+        this.inputs.rumble(250, 0.6, 0.8);
+        this.fx.shake(200, 0.012);
+        audio.sfx('bump', p.x, 1.4);
+      }
+    }
+  }
+
+  private bossEnv(): BossEnv {
+    const scroll = () => (this.player.status === 'driving' ? this.player.speed : PLAYER.cruiseSpeed * 0.25);
+    const wAt = (y: number) => Road.worldAt(y, this.distance);
+    return {
+      fire: (x, y, vx, vy, quiet) => this.traffic.projectiles.fireBullet(x, wAt(y), scroll() - vy, null, vx, quiet),
+      dropBarrel: (x, y) => this.objects.drop('barrel', x, wAt(y)),
+      dropMine: (x, y) => this.objects.drop('mine', x, wAt(y)),
+      launchDrone: (x) => this.traffic.addDrone(x, this.distance),
+      launchRammer: (x, y) => this.traffic.addVehicle('rammer', x, wAt(y), scroll() - 220),
+      callSupply: (x) => {
+        this.traffic.addVehicle('truck', x, wAt(-110), 165);
+      },
+      droneCount: () => this.traffic.drones.length,
+      explosion: (x, y, scale) => {
+        this.fx.explosion(x, y, scale);
+        if (scale > 0.8) audio.sfx('bigExplosion', x);
+        else audio.sfx('explosion', x, 0.6);
+      },
+      sparks: (x, y) => this.fx.ricochet(x, y),
+      shake: (ms, k) => {
+        this.fx.shake(ms, k);
+        this.inputs.rumble(ms, 0.4, Math.min(1, k * 60));
+      },
+      sfx: (name) => {
+        if (name === 'hit') {
+          // Bullets land many times a second: keep the clink sparse.
+          if (this.time.now - this.lastBossHit < 90) return;
+          this.lastBossHit = this.time.now;
+          audio.sfx('hit', this.player.x, 0.5);
+        } else if (name === 'explosion') audio.sfx('bigExplosion');
+        else if (name === 'alarm') audio.sfx('alert');
+        else audio.sfx('bombDrop');
+      },
+      phaseChanged: (phase) => {
+        this.score += 5000;
+        this.fx.popup(this.boss?.x ?? GAME_WIDTH / 2, (this.boss?.y ?? 200) + 40, '+5000', '#ffd23f');
+        const msg = phase === 2 ? 'TURRETS DOWN\nHIT THE HANGAR WHEN IT OPENS' : 'HANGAR DESTROYED\nTHE CORE IS EXPOSED - SUPPLY TRUCK INBOUND';
+        this.game.events.emit('hud-message', msg, '#ffb13b', 3000);
+      },
+      defeated: (x, y) => this.bossDefeated(x, y),
+    };
+  }
+
+  /** The Juggernaut is destroyed: slow motion, MISSION COMPLETE, then the ending. */
+  private bossDefeated(x: number, y: number): void {
+    this.victory = true;
+    this.slowmo = 1.6;
+    this.weapons.setBoss(null);
+    this.traffic.stageBreak(999);
+    this.objects.clearAll();
+    this.fx.explosion(x, y, 2);
+    this.fx.popup(x, y, '+25000', '#ffd23f');
+    this.player.repair(this.player.maxArmor);
+    this.inputs.rumble(1200, 1, 1);
+    audio.music(null);
+    this.time.delayedCall(900, () => {
+      this.game.events.emit('hud-message', 'MISSION COMPLETE', '#3fff8a', 3600);
+      audio.sfx('extraLife');
+    });
+    this.time.delayedCall(4800, () => {
+      const cp = this.checkpoint;
+      this.scene.start('Victory', {
+        score: Math.floor(this.score),
+        lives: this.lives,
+        continues: cp.continues,
+        takedowns: this.takedowns,
+        civilians: this.civiliansHit,
+        miles: this.distance * MILES_PER_PX,
+        stageCarsLost: this.stageCarsLost,
+        stageCivilians: this.stageCivilians,
+        stageTime: this.stageTime,
+        runId: cp.runId,
+        upgrades: { ...this.upgrades },
+        cash: Math.floor(this.cash),
+      });
+    });
+  }
+
+  /** Debug: skip to the final stage, shortly before the boss arena. */
+  private jumpToBoss(): void {
+    if (this.stageIndex > FINAL_INDEX || this.checkpoint.won) return;
+    const target = ARENA_START - 3200 - (PLAYER_ANCHOR_Y - this.player.y);
+    if (target <= this.distance) return;
+    this.stageIndex = FINAL_INDEX;
+    this.distance = target;
+    this.road.update(this.distance);
+    this.objects.clearNear(Road.worldAt(this.player.y, this.distance), 400, 1600);
+    this.traffic.clearForRespawn(this.distance);
+    this.dayNight.setTime('night', true);
+    const w = Road.worldAt(this.player.y, this.distance);
+    this.player.sprite.x = this.road.safeX(this.player.x, w);
+    this.announceStage();
+  }
+
   private resetStageStats(): void {
     this.stageTime = 0;
     this.stageCarsLost = 0;
@@ -599,7 +768,12 @@ export class GameScene extends Phaser.Scene {
   private announceStage(prefix = ''): void {
     const s = stage(this.stageIndex);
     const icy = ZONES[s.zone % ZONES.length].grip < 0.7 ? '\nICY ROADS' : '';
-    const endless = this.stageIndex >= 6 ? '\nNO WAY BACK - IT ONLY GETS WORSE' : '';
+    const endless =
+      this.stageIndex === FINAL_INDEX
+        ? '\nFINAL STAGE - STOCK UP ON SKY DARTS'
+        : isOvertime(this.stageIndex)
+          ? '\nIT ONLY GETS WORSE'
+          : '';
     this.game.events.emit('hud-message', `${prefix}STAGE ${s.number}\n${s.name}${icy}${endless}`, '#e6f1ff', 2600);
   }
 
@@ -635,6 +809,7 @@ export class GameScene extends Phaser.Scene {
       civilians: this.civiliansHit,
       upgrades: { ...this.upgrades },
       cash: Math.floor(this.cash),
+      won: this.checkpoint.won,
     };
     saveCheckpoint(this.checkpoint);
 
@@ -675,7 +850,7 @@ export class GameScene extends Phaser.Scene {
     if (p.status !== 'driving' || this.gameOver) return;
     const w = Road.worldAt(p.y, this.distance);
     if (!this.road.inGarage(p.x, w)) return;
-    const garage = Math.floor(w / STAGE_LENGTH);
+    const garage = stageIndexAt(w);
     if (garage === this.garageVisited) return;
     this.garageVisited = garage;
     this.openGarage();

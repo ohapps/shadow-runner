@@ -35,7 +35,8 @@ export type RoadObjectKind =
   | 'sign-river'
   | 'barrier'
   | 'oil'
-  | 'mine';
+  | 'mine'
+  | 'barrel';
 
 /**
  * Something placed on or beside the road at world coordinate `w`.

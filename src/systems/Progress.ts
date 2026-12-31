@@ -23,6 +23,8 @@ export interface Checkpoint {
   upgrades: UpgradeLevels;
   /** Unspent garage cash. */
   cash: number;
+  /** The final boss was beaten (this is an Overtime run). */
+  won?: boolean;
 }
 
 const KEY = 'shadow-runner.progress.v1';
@@ -51,6 +53,7 @@ export function loadCheckpoint(): Checkpoint | null {
       civilians: Math.max(0, c.civilians | 0),
       upgrades: sanitizeUpgrades(c.upgrades),
       cash: Number.isFinite(c.cash) ? Math.max(0, Math.floor(c.cash)) : 0,
+      won: c.won === true,
     };
   } catch {
     return null;
