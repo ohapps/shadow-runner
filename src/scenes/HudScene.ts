@@ -280,6 +280,11 @@ export class HudScene extends Phaser.Scene {
     }
 
     const show = d.special !== '';
+    // Sit at the bottom of whatever part of the playfield is showing (see View).
+    const bottom = this.scale.height;
+    this.specialPanel.y = bottom - 48;
+    this.specialText.y = bottom - 44;
+    this.specialHint.y = bottom - 25;
     this.specialPanel.setVisible(show);
     this.specialText.setText(d.special);
     this.specialHint.setText(show ? d.specialHint : '');

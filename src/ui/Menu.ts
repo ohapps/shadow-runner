@@ -82,8 +82,8 @@ export class Menu {
         audio.sfx('menuMove');
       }
     }
-    // Taps made while the menu wasn't listening are dropped.
-    const tap = this.tap && performance.now() - this.tap.at < 250 && !this.isDisabled(this.tap.index) ? this.tap : null;
+    // Old taps, from when the menu was not listening, are dropped (allowing for slow frames).
+    const tap = this.tap && performance.now() - this.tap.at < 800 && !this.isDisabled(this.tap.index) ? this.tap : null;
     this.tap = null;
     let tapped = false;
     if (tap) {

@@ -1,5 +1,6 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT, PLAYER, PLAYER_ANCHOR_Y, TRAFFIC } from '../config';
+import { view } from '../ui/View';
 import { newSample, Road } from '../road/Road';
 import { stageAt } from '../road/stages';
 import type { RoadObjects } from '../road/RoadObjects';
@@ -549,10 +550,10 @@ export class Traffic {
       if (v.onWater && (this.wakeTick + i) % 3 === 0) this.fx.wake(v.x + (Math.random() - 0.5) * 10, y + v.hh);
 
       // Warn about enemies closing in from below the screen.
-      if (v.hostile && !v.leaving && y > GAME_HEIGHT - 10) {
+      if (v.hostile && !v.leaving && y > view.bottom - 10) {
         const a = this.arrows[arrowIdx] ?? this.scene.add.image(0, 0, 'warn-arrow').setDepth(DEPTH.overlay - 1);
         this.arrows[arrowIdx++] = a;
-        a.setPosition(v.x, GAME_HEIGHT - 14).setVisible(Math.floor(now / 160) % 2 === 0);
+        a.setPosition(v.x, view.bottom - 14).setVisible(Math.floor(now / 160) % 2 === 0);
       }
     }
     for (let i = arrowIdx; i < this.arrows.length; i++) this.arrows[i].setVisible(false);

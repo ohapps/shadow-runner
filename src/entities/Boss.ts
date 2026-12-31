@@ -1,6 +1,7 @@
 import Phaser from 'phaser';
 import { DEPTH, GAME_HEIGHT } from '../config';
 import { BOSS_H, BOSS_W } from '../art/boss';
+import { view } from '../ui/View';
 
 /** What the boss can do to the world. Implemented by the game scene (screen coordinates). */
 export interface BossEnv {
@@ -47,8 +48,8 @@ const BAY_HP = 90;
 const CORE_HP = 120;
 const BULLET_DAMAGE = 1;
 const MISSILE_DAMAGE = 10;
-/** Where the boss cruises on screen (centre y). */
-const CRUISE_Y = 200;
+/** Where the boss cruises (centre y), below the top of the visible playfield. */
+const cruiseY = () => view.top + 200;
 const HALF_W = BOSS_W / 2;
 const HALF_H = BOSS_H / 2;
 
@@ -155,7 +156,7 @@ export class Boss {
     switch (this.state) {
       case 'enter':
         // Roar in from the top of the screen.
-        this.y = Phaser.Math.Linear(-HALF_H - 20, CRUISE_Y, Phaser.Math.Easing.Cubic.Out(Math.min(1, this.stateTime / 3)));
+        this.y = Phaser.Math.Linear(-HALF_H - 20, cruiseY(), Phaser.Math.Easing.Cubic.Out(Math.min(1, this.stateTime / 3)));
         if (this.stateTime >= 3) this.setState('fight');
         break;
       case 'fight':
@@ -209,9 +210,9 @@ export class Boss {
     this.x = Phaser.Math.Clamp(this.x, minX, maxX);
 
     // Phase 3 rams: brake hard so the player runs up into it.
-    let wantY = CRUISE_Y + Math.sin(this.t * 1.3) * 10;
+    let wantY = cruiseY() + Math.sin(this.t * 1.3) * 10;
     if (this.charge === 'rush') wantY = player.y - HALF_H - 10;
-    else if (this.charge === 'warn') wantY = CRUISE_Y - 16;
+    else if (this.charge === 'warn') wantY = cruiseY() - 16;
     const vy = this.charge === 'rush' ? 520 : this.charge === 'back' ? 140 : 90;
     this.y += Phaser.Math.Clamp(wantY - this.y, -vy * dt, vy * dt);
     this.y = Math.min(this.y, GAME_HEIGHT - HALF_H - 40);
