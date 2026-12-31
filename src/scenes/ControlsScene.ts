@@ -91,6 +91,8 @@ export class ControlsScene extends Phaser.Scene {
         GAME_WIDTH / 2,
         440,
         [
+          'TOUCH SCREENS USE THE ON-SCREEN PAD AND BUTTONS',
+          '',
           'FIXED CONTROLS',
           '',
           'STEER        ← → / A D      L-STICK / D-PAD',
@@ -169,7 +171,16 @@ export class ControlsScene extends Phaser.Scene {
     const pad = this.inputs.pad;
 
     if (this.capturing) {
-      this.prompt.setText('KEYBOARD: ESC TO CANCEL\nCONTROLLER: PRESS THE NEW BUTTON');
+      this.prompt.setText(
+        this.inputs.lastDevice === 'touch'
+          ? 'PRESS A KEY OR CONTROLLER BUTTON\nMENU  CANCEL'
+          : 'KEYBOARD: ESC TO CANCEL\nCONTROLLER: PRESS THE NEW BUTTON',
+      );
+      if (this.inputs.lastDevice === 'touch' && s.backPressed) {
+        this.capturing = null;
+        this.flash('CANCELLED', COLORS.uiDim);
+        return;
+      }
       // Watch the controller for a fresh press (triggers count past halfway).
       const now = pad ? pad.buttons.map((b) => b.value > 0.5) : [];
       if (!this.armed) {

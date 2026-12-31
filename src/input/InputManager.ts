@@ -1,8 +1,9 @@
 import Phaser from 'phaser';
 import { type BindAction, keyName, padName, settings } from '../systems/Settings';
 import { audio } from '../audio/Audio';
+import { touch, type TouchButton } from './TouchControls';
 
-export type InputDevice = 'keyboard' | 'gamepad';
+export type InputDevice = 'keyboard' | 'gamepad' | 'touch';
 
 /** A snapshot of player intent for one frame, independent of device. */
 export interface InputState {
@@ -66,6 +67,21 @@ function applyDeadzone(v: number, dz: number): number {
   return Math.sign(v) * Math.min(1, (a - dz) / (1 - dz));
 }
 
+type LabelAction = 'fire' | 'special' | 'switch' | 'pause' | 'confirm' | 'back' | 'throttle' | 'brake' | 'steer';
+
+/** What the on-screen buttons are called in prompts. */
+const TOUCH_LABELS: Record<LabelAction, string> = {
+  fire: 'FIRE',
+  special: 'SPECIAL',
+  switch: 'SWAP',
+  pause: 'MENU',
+  confirm: 'FIRE',
+  back: 'MENU',
+  throttle: 'GO',
+  brake: 'STOP',
+  steer: 'PAD',
+};
+
 /** The parts of a gamepad the game reads (standard mapping). */
 export interface PadView {
   id: string;
@@ -89,7 +105,7 @@ function padView(gp: Gamepad): PadView {
 }
 
 /**
- * Unifies keyboard and gamepad into a single InputState.
+ * Unifies keyboard, gamepad and touch into a single InputState.
  * Create one per scene and call `update()` once per frame before reading `state`.
  */
 export class InputManager {
@@ -111,7 +127,7 @@ export class InputManager {
   };
 
   /** The device that most recently produced input; drives on-screen prompts. */
-  lastDevice: InputDevice = 'keyboard';
+  lastDevice: InputDevice = touch.visible ? 'touch' : 'keyboard';
 
   private scene: Phaser.Scene;
   private keys: Record<string, Phaser.Input.Keyboard.Key>;
@@ -122,6 +138,9 @@ export class InputManager {
   /** Key codes pressed since the last update. Phaser's JustDown loses a tap
    *  that goes down and up within one frame; this doesn't. */
   private tapped = new Set<number>();
+  /** Touch presses already handled (see TouchControls.presses). */
+  private touchSeen = { ...touch.presses };
+  private navSeen = touch.navPresses;
   private prevPadButtons: boolean[] = [];
   /** First pad poll only records state, so a button held over from the
    *  previous scene doesn't register as a fresh press. */
@@ -297,25 +316,37 @@ export class InputManager {
       this.prevTrig = [];
     }
 
+    // ---------- touch ----------
+    const tapped = (b: TouchButton) => touch.presses[b] !== this.touchSeen[b];
+    const tFire = tapped('fire');
+    const tSpecial = tapped('special');
+    const tSwitch = tapped('switch');
+    const tMenu = tapped('menu');
+    this.touchSeen = { ...touch.presses };
+    const touchActive =
+      tFire || tSpecial || tSwitch || tMenu || touch.held.fire || touch.held.special || touch.steer !== 0 || touch.gas || touch.brake;
+
     if (padActive) {
       this.lastDevice = 'gamepad';
+      touch.show(false);
       // Some browsers accept a gamepad press as the gesture that allows sound.
       if (!audio.running) audio.unlock();
     }
     else if (kbActive) this.lastDevice = 'keyboard';
+    else if (touchActive || (this.lastDevice === 'gamepad' && touch.visible)) this.lastDevice = 'touch';
 
     // ---------- merge ----------
-    s.steer = Phaser.Math.Clamp(kbSteer + padSteer, -1, 1);
-    s.throttle = Math.max(kbThrottle, padThrottle);
-    s.brake = Math.max(kbBrake, padBrake);
-    s.fire = kbFire || padFire;
-    s.special = kbSpecial || padSpecial;
-    s.firePressed = kbFirePressed || padFirePressed;
-    s.specialPressed = kbSpecialPressed || padSpecialPressed;
-    s.switchWeaponPressed = kbSwitch || padSwitch;
-    s.pausePressed = kbPause || padPause;
-    s.confirmPressed = kbConfirm || padConfirm;
-    s.backPressed = kbBack || padBack;
+    s.steer = Phaser.Math.Clamp(kbSteer + padSteer + touch.steer, -1, 1);
+    s.throttle = Math.max(kbThrottle, padThrottle, touch.gas ? 1 : 0);
+    s.brake = Math.max(kbBrake, padBrake, touch.brake ? 1 : 0);
+    s.fire = kbFire || padFire || touch.held.fire || tFire;
+    s.special = kbSpecial || padSpecial || touch.held.special || tSpecial;
+    s.firePressed = kbFirePressed || padFirePressed || tFire;
+    s.specialPressed = kbSpecialPressed || padSpecialPressed || tSpecial;
+    s.switchWeaponPressed = kbSwitch || padSwitch || tSwitch;
+    s.pausePressed = kbPause || padPause || tMenu;
+    s.confirmPressed = kbConfirm || padConfirm || tFire;
+    s.backPressed = kbBack || padBack || tSpecial || tMenu;
     s.debugPressed = kbDebug || padDebug;
     this.updateNav(pad);
     this.tapped.clear();
@@ -339,6 +370,13 @@ export class InputManager {
       if (x === 0 && Math.abs(pad.leftStick.x) > 0.6) x = Math.sign(pad.leftStick.x);
       if (y === 0 && Math.abs(pad.leftStick.y) > 0.6) y = Math.sign(pad.leftStick.y);
     }
+    if (x === 0 && y === 0) {
+      // A flick of the touch pad can be over before this frame: still count it.
+      const flick = touch.navPresses !== this.navSeen;
+      x = touch.navX || (flick ? touch.lastNav.x : 0);
+      y = touch.navY || (flick ? touch.lastNav.y : 0);
+    }
+    this.navSeen = touch.navPresses;
     const now = this.scene.time.now;
     const h = this.navHeld;
     const s = this.state;
@@ -364,6 +402,8 @@ export class InputManager {
    */
   rumble(duration: number, strong = 0.8, weak = 0.5): void {
     if (!settings.rumble) return;
+    // Phones that can vibrate (Android) do so for the bigger hits.
+    if (this.lastDevice === 'touch' && strong >= 0.4) navigator.vibrate?.(Math.min(duration, 200));
     const pad = this.pad;
     const actuator = pad?.vibration as
       | { playEffect?: (type: string, params: object) => Promise<unknown> }
@@ -393,7 +433,8 @@ export class InputManager {
   }
 
   /** Human-readable prompt label for an action, based on the last device used. */
-  label(action: 'fire' | 'special' | 'switch' | 'pause' | 'confirm' | 'back' | 'throttle' | 'brake' | 'steer'): string {
+  label(action: LabelAction): string {
+    if (this.lastDevice === 'touch') return TOUCH_LABELS[action];
     const pad = this.lastDevice === 'gamepad';
     const primary = (a: BindAction) => {
       const c = (pad ? settings.pad : settings.keys)[a][0];
@@ -427,13 +468,16 @@ export class InputManager {
 
   private handleDisconnect(): void {
     if (!this.hasGamepad) {
-      this.lastDevice = 'keyboard';
+      touch.show(true);
+      this.lastDevice = touch.visible ? 'touch' : 'keyboard';
       this.onDisconnect?.();
     }
   }
 
   private reprime(): void {
     this.tapped.clear();
+    this.touchSeen = { ...touch.presses };
+    this.navSeen = touch.navPresses;
     this.padPrimed = false;
   }
 

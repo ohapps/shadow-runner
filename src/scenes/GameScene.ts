@@ -380,7 +380,9 @@ export class GameScene extends Phaser.Scene {
     this.hud.boss = this.boss && !this.boss.gone ? { name: this.boss.name, health: this.boss.health, phase: this.boss.phase } : null;
     this.hud.special = this.weapons.specialText;
     this.hud.specialHint =
-      this.weapons.availableCount > 1
+      this.inputs.lastDevice === 'touch'
+        ? '' // the on-screen buttons are labelled
+        : this.weapons.availableCount > 1
         ? `${this.inputs.label('special')} USE   ${this.inputs.label('switch')} SWITCH`
         : `${this.inputs.label('special')} USE`;
     this.game.events.emit('hud', this.hud);

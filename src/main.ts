@@ -10,6 +10,7 @@ import { SettingsScene } from './scenes/SettingsScene';
 import { ControlsScene } from './scenes/ControlsScene';
 import { GarageScene } from './scenes/GarageScene';
 import { HowToPlayScene } from './scenes/HowToPlayScene';
+import { touch } from './input/TouchControls';
 import { VictoryScene } from './scenes/VictoryScene';
 import { DifficultyScene } from './scenes/DifficultyScene';
 
@@ -32,7 +33,9 @@ const config: Phaser.Types.Core.GameConfig = {
   scene: [BootScene, PreloadScene, TitleScene, GameScene, HudScene, GameOverScene, SettingsScene, ControlsScene, GarageScene, HowToPlayScene, VictoryScene, DifficultyScene],
 };
 
+touch.mount();
 const game = new Phaser.Game(config);
+touch.onLayout = () => game.scale.refresh();
 game.events.once(Phaser.Core.Events.READY, () => document.getElementById('boot')?.remove());
 
 // Handy for debugging from the browser console.

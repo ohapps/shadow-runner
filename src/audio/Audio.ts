@@ -68,7 +68,8 @@ class AudioEngine {
       this.ctx = new Ctor();
       this.build();
     }
-    if (this.ctx.state === 'suspended') void this.ctx.resume().catch(() => undefined);
+    // Anything but running: iOS also has an "interrupted" state (a call, switching apps).
+    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
   }
 
   private build(): void {

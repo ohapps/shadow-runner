@@ -18,13 +18,15 @@ export interface MenuItem {
 
 /**
  * A vertical, controller-friendly menu: up/down moves, confirm selects,
- * left/right adjusts. Drive it by calling `update(input)` each frame.
+ * left/right adjusts. Items can also be tapped or clicked. Drive it by calling `update(input)` each frame.
  */
 export class Menu {
   readonly container: Phaser.GameObjects.Container;
   index = 0;
   private texts: Phaser.GameObjects.Text[] = [];
   private cursor: Phaser.GameObjects.Text;
+  /** Item tapped since the last update, and which side of it. */
+  private tap: { index: number; dir: -1 | 1; at: number } | null = null;
 
   constructor(
     scene: Phaser.Scene,
@@ -33,6 +35,8 @@ export class Menu {
     private items: MenuItem[],
     spacing = 38,
     fontSize = 22,
+    /** The first tap on an item only highlights it; tapping it again selects. */
+    private tapToHighlight = false,
   ) {
     this.texts = items.map((_, i) =>
       scene.add
@@ -41,7 +45,20 @@ export class Menu {
     );
     this.cursor = scene.add.text(0, 0, '▶', { fontFamily: FONT, fontSize: `${fontSize - 4}px`, color: COLORS.uiAccent }).setOrigin(0.5);
     scene.tweens.add({ targets: this.cursor, alpha: 0.35, duration: 380, yoyo: true, repeat: -1 });
-    this.container = scene.add.container(0, 0, [...this.texts, this.cursor]);
+    // Tap areas: a full row each. The press must start and end on the same row,
+    // so the tap that opened this menu can't also pick something in it.
+    let pressed = -1;
+    const zones = items.map((_, i) =>
+      scene.add
+        .zone(x, y + i * spacing, 400, spacing)
+        .setInteractive({ useHandCursor: true })
+        .on('pointerdown', () => (pressed = i))
+        .on('pointerup', (p: Phaser.Input.Pointer) => {
+          if (pressed === i) this.tap = { index: i, dir: p.worldX < x ? -1 : 1, at: performance.now() };
+          pressed = -1;
+        }),
+    );
+    this.container = scene.add.container(0, 0, [...zones, ...this.texts, this.cursor]);
     while (this.isDisabled(this.index) && this.index < items.length - 1) this.index++;
     this.refresh();
   }
@@ -65,13 +82,28 @@ export class Menu {
         audio.sfx('menuMove');
       }
     }
+    // Taps made while the menu wasn't listening are dropped.
+    const tap = this.tap && performance.now() - this.tap.at < 250 && !this.isDisabled(this.tap.index) ? this.tap : null;
+    this.tap = null;
+    let tapped = false;
+    if (tap) {
+      tapped = !this.tapToHighlight || tap.index === this.index;
+      this.index = tap.index;
+      if (!tapped) audio.sfx('menuMove');
+    }
     const item = this.items[this.index];
+    if (tap && tapped && item.adjust) {
+      item.adjust(tap.dir);
+      audio.sfx('menuMove');
+      this.refresh();
+      return true;
+    }
     if (s.navX !== 0 && item.adjust) {
       item.adjust(s.navX);
       audio.sfx('menuMove');
       acted = true;
     }
-    if (s.confirmPressed && item.select && !this.isDisabled(this.index)) {
+    if ((s.confirmPressed || tapped) && item.select && !this.isDisabled(this.index)) {
       audio.sfx('menuSelect');
       item.select();
       acted = true;

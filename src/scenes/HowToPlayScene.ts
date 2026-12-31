@@ -61,6 +61,8 @@ export class HowToPlayScene extends Phaser.Scene {
     this.scene.bringToTop();
     this.inputs = new InputManager(this);
     this.readyAt = this.time.now + 200;
+    this.tapDir = 0;
+    this.input.on('pointerup', (p: Phaser.Input.Pointer) => (this.tapDir = p.worldX < GAME_WIDTH / 3 ? -1 : 1));
     this.pageIndex = 0;
     this.layer = undefined;
     this.pages = this.buildPages();
@@ -336,19 +338,24 @@ export class HowToPlayScene extends Phaser.Scene {
     this.scene.resume(this.from);
   }
 
+  /** Tapping the left or right side of the page turns it. */
+  private tapDir = 0;
+
   update(): void {
     const s = this.inputs.update();
     const last = this.pageIndex === this.pages.length - 1;
     this.hint.setText(
       `← →  PAGE ${this.pageIndex + 1}/${this.pages.length}     ${this.inputs.label('confirm')}  ${last ? 'DONE' : 'NEXT'}     ${this.inputs.label('back')}  BACK`,
     );
+    const swipe = this.tapDir;
+    this.tapDir = 0;
     if (this.time.now <= this.readyAt) return;
     if (s.backPressed) {
       this.close();
       return;
     }
-    if (s.navX !== 0 || s.navY !== 0) {
-      const dir = s.navX !== 0 ? s.navX : s.navY;
+    if (s.navX !== 0 || s.navY !== 0 || swipe !== 0) {
+      const dir = swipe || s.navX || s.navY;
       audio.sfx('menuMove');
       this.showPage(this.pageIndex + dir);
     } else if (s.confirmPressed) {

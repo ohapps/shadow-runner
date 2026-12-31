@@ -2,18 +2,68 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
     <title>Shadow Runner</title>
-    <meta name="description" content="Shadow Runner: a top-down combat driving game. Outrun enemy agents on roads, rivers and mountain passes. Keyboard and controller supported." />
+    <meta name="description" content="Shadow Runner: a top-down combat driving game. Outrun enemy agents on roads, rivers and mountain passes. Keyboard, controller and touch supported." />
     <meta name="theme-color" content="#07090d" />
     <meta property="og:title" content="Shadow Runner" />
-    <meta property="og:description" content="A top-down combat driving game for keyboard and controller." />
+    <meta property="og:description" content="A top-down combat driving game for keyboard, controller and touch." />
     <meta property="og:type" content="website" />
+    <!-- Added to a phone's home screen, the game runs full screen. -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
     <style>
       html, body { margin: 0; height: 100%; background: #07090d; overflow: hidden; }
       /* Phaser's Scale.FIT + CENTER_BOTH handles sizing and centering; no flex here. */
       #game { width: 100%; height: 100%; }
+
+      /* Touch controls (src/input/TouchControls.ts). Portrait: a panel under the
+         game, taking the space the game leaves but never less than --panel. */
+      #touch { display: none; }
+      body.touch {
+        --panel: clamp(150px, 24dvh, 260px);
+        --s: min(calc(var(--panel) - 24px), 36vw);
+        position: fixed; inset: 0; height: auto; overflow: hidden; touch-action: none;
+        overscroll-behavior: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+        display: flex; flex-direction: column;
+      }
+      body.touch #game { flex: 0 1 calc(100vw * 800 / 480); height: auto; min-height: 0; }
+      body.touch #touch {
+        flex: 1 0 var(--panel); display: flex; align-items: center; justify-content: space-between;
+        padding: 0 4vw; box-sizing: border-box; touch-action: none;
+        font: bold 13px "Courier New", monospace; color: #e6f1ff;
+      }
+      .tc-pad { position: relative; width: var(--s); height: var(--s); border-radius: 50%; background: #131a24; border: 2px solid #2c3a4d; box-sizing: border-box; }
+      .tc-pad span { position: absolute; color: #7f8ea3; pointer-events: none; }
+      .tc-go { top: 7%; left: 0; right: 0; text-align: center; }
+      .tc-stop { bottom: 7%; left: 0; right: 0; text-align: center; }
+      .tc-left, .tc-right { top: 50%; transform: translateY(-50%); font-size: 18px; }
+      .tc-left { left: 6%; }
+      .tc-right { right: 6%; }
+      .tc-pad.go .tc-go { color: #3fff8a; }
+      .tc-pad.stop .tc-stop { color: #ff5a3c; }
+      .tc-knob { position: absolute; inset: 31%; border-radius: 50%; background: #3fe0ff; opacity: 0.75; pointer-events: none; }
+      #touch b { display: flex; align-items: center; justify-content: center; box-sizing: border-box; border: 2px solid; border-radius: 50%; }
+      #touch b.on { filter: brightness(1.8); transform: scale(0.95); }
+      .tc-small { display: flex; flex-direction: column; gap: 14px; }
+      #touch .tc-small b { width: 54px; height: 44px; border-radius: 10px; font-size: 12px; color: #a9b7ca; background: #131a24; border-color: #2c3a4d; }
+      .tc-guns { position: relative; width: calc(var(--s) * 1.08); height: var(--s); }
+      .tc-guns b { position: absolute; }
+      #touch .tc-guns [data-btn="fire"] { right: 0; bottom: 0; width: 62%; height: 67%; font-size: 17px; background: #5a1f1a; border-color: #ff5a3c; }
+      #touch .tc-guns [data-btn="special"] { left: 0; top: 0; width: 48%; height: 52%; font-size: 11px; background: #14414e; border-color: #3fe0ff; }
+
+      /* Landscape: full-height game with the controls either side of it. */
+      @media (orientation: landscape) {
+        body.touch { --s: min(46vh, calc((100vw - 60vh) / 2 - 40px), 220px); display: block; }
+        body.touch #game { height: 100%; }
+        body.touch #touch { position: absolute; inset: 0; align-items: flex-end; pointer-events: none;
+          padding: 0 calc(16px + env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left)); }
+        .tc-pad, #touch b { pointer-events: auto; }
+        .tc-small { position: absolute; top: calc(14px + env(safe-area-inset-top)); right: calc(16px + env(safe-area-inset-right)); flex-direction: row-reverse; }
+      }
       canvas { image-rendering: pixelated; outline: none; }
       noscript, #boot {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;

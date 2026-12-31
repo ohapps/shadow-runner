@@ -156,13 +156,14 @@ export class TitleScene extends Phaser.Scene {
     this.road.draw(this.distance);
 
     const pad = this.inputs.pad;
+    const onTouch = this.inputs.lastDevice === 'touch';
     this.prompt.setText(
-      `↑ ↓  CHOOSE     ${this.inputs.label('confirm')}  SELECT\n` +
+      onTouch ? 'TAP A MENU ITEM TO CHOOSE IT\nCONTROLS ARE ON THE PAD AND BUTTONS' : `↑ ↓  CHOOSE     ${this.inputs.label('confirm')}  SELECT\n` +
         `FIRE ${this.inputs.label('fire')}   SPECIAL ${this.inputs.label('special')}   GAS ${this.inputs.label('throttle')}   BRAKE ${this.inputs.label('brake')}`,
     );
-    this.soundHint.setVisible(!audio.running);
+    this.soundHint.setVisible(!audio.running).setText(onTouch ? 'TAP TO ENABLE SOUND' : 'PRESS ANY KEY OR CLICK TO ENABLE SOUND');
     this.padStatus.setText(
-      pad ? `CONTROLLER: ${pad.id.slice(0, 48)}` : 'NO CONTROLLER DETECTED - PRESS ANY BUTTON ON IT',
+      pad ? `CONTROLLER: ${pad.id.slice(0, 48)}` : onTouch ? '' : 'NO CONTROLLER DETECTED - PRESS ANY BUTTON ON IT',
     );
 
     if (this.time.now > this.readyAt) this.menu.update(s);

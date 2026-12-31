@@ -213,7 +213,9 @@ export class GameOverScene extends Phaser.Scene {
 
     if (this.mode === 'entry') {
       this.prompt.setText(
-        pad
+        this.inputs.lastDevice === 'touch'
+          ? 'PAD UP/DOWN  LETTER     LEFT/RIGHT  MOVE\nFIRE  NEXT / DONE     SPECIAL  BACK'
+          : pad
           ? 'UP/DOWN  LETTER     LEFT/RIGHT  MOVE\nA  NEXT / DONE     B  BACK'
           : 'TYPE YOUR INITIALS  or  ↑ ↓ ← →\nENTER  NEXT / DONE     BACKSPACE  BACK',
       );

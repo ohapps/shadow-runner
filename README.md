@@ -29,6 +29,14 @@ npm run dev        # http://localhost:5173 (add --host to reach it from other de
 Every binding except steering and pause can be changed on the in-game **Controls** screen.
 Settings, bindings and high scores are saved in the browser (localStorage).
 
+### Phones and tablets
+
+Touch devices get on-screen controls automatically: a drive pad (steer, GO, STOP) on the left and
+FIRE, SPECIAL, SWAP and MENU on the right. They sit under the game in portrait and either side of
+it in landscape. Menu items can be tapped. Using a controller hides the controls; touching the
+screen brings them back. For the most room, add the page to the home screen, which runs it full
+screen. To try the controls on a computer, open the game with `?touch=1`.
+
 Browsers only allow sound after the first key press or click, so press a key or click once on the title screen.
 
 ## Armor

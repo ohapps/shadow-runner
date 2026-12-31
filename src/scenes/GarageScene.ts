@@ -152,7 +152,7 @@ export class GarageScene extends Phaser.Scene {
       label: () => this.rowLabel(row),
       select: () => this.buy(row),
     }));
-    this.menu = new Menu(this, GAME_WIDTH / 2, 466, items, 23, 15);
+    this.menu = new Menu(this, GAME_WIDTH / 2, 466, items, 23, 15, true);
     this.menu.container.setDepth(D + 1);
 
     this.desc = this.add
