@@ -13,7 +13,35 @@
 export const STAGE_LENGTH = 30000;
 /** Straight road before a finish line and after it, so stages begin and end calmly. */
 export const FINISH_RUN_IN = 500;
-export const FINISH_RUN_OUT = 900;
+export const FINISH_RUN_OUT = 2200;
+
+/**
+ * The garage after each finish line (distances past the line): a pit lane
+ * branches off to the right, runs under the garage roof, and merges back.
+ */
+export const GARAGE = {
+  /** Road starts widening to the right. */
+  branch: 250,
+  /** Median between the road and the pit lane fully open. */
+  open: 650,
+  /** Garage roof over the pit lane. */
+  roof0: 1150,
+  roof1: 1430,
+  /** Median closes, then the road narrows back. */
+  merge: 1600,
+  end: 2050,
+  /** Screen x of the layout at full width. */
+  mainLeft: 66,
+  split: 290,
+  median: 26,
+  laneRight: 384,
+} as const;
+
+/** Distance past the nearest finish line behind w, or -1 before the first one. */
+export function pastFinish(w: number): number {
+  const k = Math.floor(w / STAGE_LENGTH);
+  return k >= 1 ? w - k * STAGE_LENGTH : -1;
+}
 
 export type StartTime = 'day' | 'dusk' | 'night';
 

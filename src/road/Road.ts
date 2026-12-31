@@ -12,7 +12,7 @@ import {
   smoothstep,
 } from './pieces';
 import { zoneForStrip } from './zones';
-import { difficultyAt, FINISH_RUN_IN, FINISH_RUN_OUT, STAGE_LENGTH, stageEnd, stageIndexAt } from './stages';
+import { difficultyAt, FINISH_RUN_IN, FINISH_RUN_OUT, GARAGE, pastFinish, STAGE_LENGTH, stageEnd, stageIndexAt } from './stages';
 
 /** What the drivable span is made of. */
 export type Surface = 'road' | 'ramp' | 'water';
@@ -34,6 +34,8 @@ export interface RoadSample {
   shore: boolean;
   /** Drivable surface: asphalt, a boat-launch ramp, or river water. */
   surface: Surface;
+  /** spans[1] is the garage pit lane (traffic ignores it). */
+  pit: boolean;
   kind: PieceKind;
   /** 0..1 progress through the current piece. */
   t: number;
@@ -51,6 +53,7 @@ export function newSample(): RoadSample {
     water: false,
     shore: false,
     surface: 'road',
+    pit: false,
     kind: 'straight',
     t: 0,
   };
@@ -85,7 +88,7 @@ export class Road {
     this.gfx = scene.add.graphics().setDepth(DEPTH.ground);
     // Finish-line gantries hang over the cars.
     this.banner = scene.add.graphics().setDepth(DEPTH.player + 1);
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 6; i++) {
       this.bannerTexts.push(
         scene.add
           .text(0, 0, '', { fontFamily: '"Courier New", monospace', fontSize: '13px', fontStyle: 'bold', color: '#ffffff' })
@@ -246,7 +249,31 @@ export class Road {
 
     target.outerLeft = center - half;
     target.outerRight = center + half;
-    if (median > 3) {
+    target.pit = false;
+    const pd = pastFinish(w);
+    if (pd >= GARAGE.branch && pd <= GARAGE.end) {
+      // Garage pit lane: the road widens to the right, a median splits off
+      // the lane, then it closes again and the road narrows back.
+      const G = GARAGE;
+      const widen = smoothstep(G.branch, G.branch + 300, pd) * (1 - smoothstep(G.end - 300, G.end, pd));
+      const split = smoothstep(G.branch + 300, G.open, pd) * (1 - smoothstep(G.merge, G.merge + 150, pd));
+      const left = Phaser.Math.Linear(target.outerLeft, G.mainLeft, widen);
+      const right = Phaser.Math.Linear(target.outerRight, G.laneRight, widen);
+      target.outerLeft = left;
+      target.outerRight = right;
+      if (split > 0.15) {
+        target.count = 2;
+        target.pit = true;
+        target.spans[0].left = left;
+        target.spans[0].right = G.split;
+        target.spans[1].left = G.split + G.median * split;
+        target.spans[1].right = right;
+      } else {
+        target.count = 1;
+        target.spans[0].left = left;
+        target.spans[0].right = right;
+      }
+    } else if (median > 3) {
       target.count = 2;
       target.spans[0].left = target.outerLeft;
       target.spans[0].right = center - median;
@@ -352,8 +379,17 @@ export class Road {
           continue;
         }
 
-        g.fillStyle(onBridge ? COLORS.deck : band % 10 < 5 ? COLORS.road : COLORS.roadDark);
+        const pitLane = r.pit && i === 1;
+        g.fillStyle(onBridge ? COLORS.deck : pitLane ? (band % 10 < 5 ? 0x6a6e76 : 0x62666e) : band % 10 < 5 ? COLORS.road : COLORS.roadDark);
         g.fillRect(s.left, y, width, strip);
+        if (pitLane && band % 6 < 2) {
+          // Yellow chevrons pointing into the garage.
+          g.fillStyle(0xf2c230);
+          const cx = (s.left + s.right) / 2;
+          const off = (band % 6) * 5;
+          g.fillRect(cx - 12 - off, y, 8, strip / 2);
+          g.fillRect(cx + 4 + off, y, 8, strip / 2);
+        }
 
         if (onBridge) {
           // guard rails with posts
@@ -379,6 +415,13 @@ export class Road {
     this.drawFinishLines(distance);
   }
 
+  /** Is world point (x, w) under the garage roof, in the pit lane? */
+  inGarage(x: number, w: number): boolean {
+    const d = pastFinish(w);
+    if (d < GARAGE.roof0 + 40 || d > GARAGE.roof1 - 40) return false;
+    return x > GARAGE.split + GARAGE.median / 2;
+  }
+
   /** Checkered finish lines and their overhead gantries at stage boundaries. */
   private drawFinishLines(distance: number): void {
     const b = this.banner;
@@ -387,6 +430,45 @@ export class Road {
     const top = Road.worldAt(-60, distance);
     const bottom = Road.worldAt(GAME_HEIGHT + 60, distance);
     let used = 0;
+    // Garages after each finish line: a sign at the turn-off, and the building over the pit lane.
+    for (let k = Math.max(1, Math.floor((bottom - GARAGE.roof1) / STAGE_LENGTH)); k * STAGE_LENGTH + 60 <= top; k++) {
+      const base = k * STAGE_LENGTH;
+      const signY = Road.screenAt(base + GARAGE.branch - 40, distance);
+      if (signY > -40 && signY < GAME_HEIGHT + 40) {
+        const sx = GARAGE.laneRight + 40;
+        b.fillStyle(0x3a3f4b);
+        b.fillRect(sx - 2, signY, 4, 26);
+        b.fillStyle(0x0b4fa8);
+        b.fillRect(sx - 38, signY - 30, 76, 32);
+        b.lineStyle(2, 0xffffff);
+        b.strokeRect(sx - 36, signY - 28, 72, 28);
+        const t = this.bannerTexts[used++];
+        if (t) t.setText('GARAGE\n→ KEEP RIGHT').setFontSize(9).setAlign('center').setPosition(sx, signY - 14).setVisible(true);
+      }
+      const y0 = Road.screenAt(base + GARAGE.roof1, distance);
+      const y1 = Road.screenAt(base + GARAGE.roof0, distance);
+      if (y1 < -20 || y0 > GAME_HEIGHT + 20) continue;
+      const x0 = GARAGE.split + GARAGE.median - 12;
+      const x1 = GARAGE.laneRight + 26;
+      // Walls, roof with ridges, hazard-striped door edges, lit sign.
+      b.fillStyle(0x1c2028);
+      b.fillRect(x0 - 6, y0, x1 - x0 + 12, y1 - y0);
+      b.fillStyle(0x4a505c);
+      b.fillRect(x0, y0 + 6, x1 - x0, y1 - y0 - 12);
+      b.fillStyle(0x3c414c);
+      for (let yy = y0 + 14; yy < y1 - 10; yy += 16) b.fillRect(x0, yy, x1 - x0, 6);
+      for (let xx = x0 - 6; xx < x1 + 6; xx += 12) {
+        b.fillStyle(((xx - x0) / 12) % 2 === 0 ? 0xf2c230 : 0x111111);
+        b.fillRect(xx, y1 - 6, 12, 6);
+        b.fillRect(xx, y0, 12, 6);
+      }
+      b.fillStyle(0x0b0d12, 0.92);
+      b.fillRect(x0 + 8, (y0 + y1) / 2 - 12, x1 - x0 - 16, 24);
+      b.fillStyle(0xffb13b);
+      b.fillRect(x0 + 8, (y0 + y1) / 2 - 12, x1 - x0 - 16, 2);
+      const t = this.bannerTexts[used++];
+      if (t) t.setText('GARAGE').setFontSize(13).setAlign('center').setPosition((x0 + x1) / 2, (y0 + y1) / 2).setVisible(true);
+    }
     for (let k = Math.max(1, Math.ceil(bottom / STAGE_LENGTH)); k * STAGE_LENGTH <= top; k++) {
       const w = k * STAGE_LENGTH;
       const y = Road.screenAt(w, distance);
@@ -416,7 +498,7 @@ export class Road {
       b.fillRect(left, by - 9, right - left, 2);
       b.fillRect(left, by + 7, right - left, 2);
       const t = this.bannerTexts[used++];
-      if (t) t.setText(`CHECKPOINT  -  STAGE ${k + 1}`).setPosition((left + right) / 2, by).setVisible(true);
+      if (t) t.setText(`CHECKPOINT  -  STAGE ${k + 1}`).setFontSize(13).setPosition((left + right) / 2, by).setVisible(true);
     }
   }
 

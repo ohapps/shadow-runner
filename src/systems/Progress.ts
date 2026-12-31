@@ -21,6 +21,8 @@ export interface Checkpoint {
   civilians: number;
   /** Car upgrades installed so far (kept across lost cars and continues). */
   upgrades: UpgradeLevels;
+  /** Unspent garage cash. */
+  cash: number;
 }
 
 const KEY = 'shadow-runner.progress.v1';
@@ -31,7 +33,7 @@ export function newRunId(): string {
 
 /** Checkpoint for a brand-new run: the start of stage 1 with no score. */
 export function freshCheckpoint(): Checkpoint {
-  return { runId: newRunId(), stage: 0, score: 0, continues: 0, takedowns: 0, civilians: 0, upgrades: emptyUpgrades() };
+  return { runId: newRunId(), stage: 0, score: 0, continues: 0, takedowns: 0, civilians: 0, upgrades: emptyUpgrades(), cash: 0 };
 }
 
 export function loadCheckpoint(): Checkpoint | null {
@@ -48,6 +50,7 @@ export function loadCheckpoint(): Checkpoint | null {
       takedowns: Math.max(0, c.takedowns | 0),
       civilians: Math.max(0, c.civilians | 0),
       upgrades: sanitizeUpgrades(c.upgrades),
+      cash: Number.isFinite(c.cash) ? Math.max(0, Math.floor(c.cash)) : 0,
     };
   } catch {
     return null;

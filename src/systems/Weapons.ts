@@ -107,6 +107,12 @@ export class Weapons {
     return kind;
   }
 
+  /** Add one load of a special (bought in the garage). */
+  addSpecial(kind: SpecialKind): void {
+    this.ammo[kind] += Math.round(SPECIALS[kind].ammo * this.cargoMul);
+    if (!this.selected || this.ammo[this.selected] === 0) this.selected = kind;
+  }
+
   /** Lose every special (a car was lost). Returns true if anything was carried. */
   dropSpecials(): boolean {
     const had = this.availableCount > 0;

@@ -14,6 +14,8 @@ export interface HudData {
   specialHint: string;
   /** Armor left, 0..1. */
   armor: number;
+  /** Garage cash. */
+  cash: number;
   /** Reserve cars. */
   lives: number;
   /** 1-based stage number and 0..1 progress to its finish line. */
@@ -36,6 +38,8 @@ export class HudScene extends Phaser.Scene {
   private speedText!: Phaser.GameObjects.Text;
   private speedBar!: Phaser.GameObjects.Rectangle;
   private crashText!: Phaser.GameObjects.Text;
+  private cashText!: Phaser.GameObjects.Text;
+  private lastCash = -1;
   private specialText!: Phaser.GameObjects.Text;
   private specialHint!: Phaser.GameObjects.Text;
   private specialPanel!: Phaser.GameObjects.Rectangle;
@@ -60,6 +64,7 @@ export class HudScene extends Phaser.Scene {
     this.lifeIcons = [];
     this.lastLives = -1;
     this.lastArmor = 1;
+    this.lastCash = -1;
     this.add.rectangle(0, 0, GAME_WIDTH, 44, 0x05070b, 0.7).setOrigin(0);
     // Stage strip under the top bar: stage number and progress to the finish line.
     this.add.rectangle(0, 44, GAME_WIDTH, 14, 0x05070b, 0.55).setOrigin(0);
@@ -76,7 +81,8 @@ export class HudScene extends Phaser.Scene {
         flag.fillRect(barX + barW + 6 + i * 3, 46 + j * 3, 3, 3);
       }
     }
-    this.tally = this.add.container(GAME_WIDTH / 2, 250).setVisible(false);
+    // Left of centre so the garage pit lane (right side) stays visible after a stage.
+    this.tally = this.add.container(178, 240).setVisible(false);
 
     this.scoreText = this.add.text(12, 8, 'SCORE 000000', {
       fontFamily: FONT,
@@ -84,7 +90,8 @@ export class HudScene extends Phaser.Scene {
       fontStyle: 'bold',
       color: COLORS.ui,
     });
-    this.crashText = this.add.text(12, 28, '', { fontFamily: FONT, fontSize: '11px', color: COLORS.uiDim });
+    this.cashText = this.add.text(12, 27, '$0', { fontFamily: FONT, fontSize: '12px', fontStyle: 'bold', color: '#ffd23f' });
+    this.crashText = this.add.text(70, 28, '', { fontFamily: FONT, fontSize: '11px', color: COLORS.uiDim });
 
     this.speedText = this.add
       .text(GAME_WIDTH - 12, 8, '000 MPH', { fontFamily: FONT, fontSize: '16px', color: COLORS.uiAccent })
@@ -159,17 +166,17 @@ export class HudScene extends Phaser.Scene {
     t.removeAll(true);
     const rowH = 22;
     const height = 74 + d.lines.length * rowH + 34;
-    t.add(this.add.rectangle(0, 0, 330, height, 0x05070b, 0.85).setOrigin(0.5, 0).setStrokeStyle(2, 0x3fe0ff, 0.8));
+    t.add(this.add.rectangle(0, 0, 262, height, 0x05070b, 0.85).setOrigin(0.5, 0).setStrokeStyle(2, 0x3fe0ff, 0.8));
     t.add(
       this.add
-        .text(0, 14, d.title, { fontFamily: FONT, fontSize: '26px', fontStyle: 'bold', color: '#3fff8a', stroke: '#000000', strokeThickness: 4 })
+        .text(0, 14, d.title, { fontFamily: FONT, fontSize: '22px', fontStyle: 'bold', color: '#3fff8a', stroke: '#000000', strokeThickness: 4 })
         .setOrigin(0.5, 0),
     );
     d.lines.forEach(([label, value], i) => {
       const row = this.add
         .text(0, 60 + i * rowH, `${label.padEnd(18)}${('+' + value.toLocaleString('en-US')).padStart(8)}`, {
           fontFamily: FONT,
-          fontSize: '15px',
+          fontSize: '13px',
           color: COLORS.ui,
         })
         .setOrigin(0.5, 0)
@@ -180,7 +187,7 @@ export class HudScene extends Phaser.Scene {
     const total = this.add
       .text(0, 66 + d.lines.length * rowH, `${'TOTAL'.padEnd(18)}${('+' + d.total.toLocaleString('en-US')).padStart(8)}`, {
         fontFamily: FONT,
-        fontSize: '16px',
+        fontSize: '14px',
         fontStyle: 'bold',
         color: '#ffd23f',
       })
@@ -189,7 +196,7 @@ export class HudScene extends Phaser.Scene {
     t.add(total);
     this.tweens.add({ targets: total, alpha: 1, delay: 300 + d.lines.length * 280 + 150, duration: 200 });
     t.setVisible(true).setAlpha(1);
-    this.tweens.add({ targets: t, alpha: 0, delay: 3800, duration: 400, onComplete: () => t.setVisible(false) });
+    this.tweens.add({ targets: t, alpha: 0, delay: 3400, duration: 400, onComplete: () => t.setVisible(false) });
   }
 
   private onHud(d: HudData): void {
@@ -204,7 +211,12 @@ export class HudScene extends Phaser.Scene {
     const parts: string[] = [];
     if (d.takedowns > 0) parts.push(`TAKEDOWNS ${d.takedowns}`);
     if (d.crashes > 0) parts.push(`CRASHES ${d.crashes}`);
-    this.crashText.setText(parts.join('   '));
+    const cash = Math.floor(d.cash);
+    if (cash !== this.lastCash) {
+      this.cashText.setText(`$${cash.toLocaleString('en-US')}`);
+      this.lastCash = cash;
+    }
+    this.crashText.setText(parts.join('  ')).setX(this.cashText.x + this.cashText.width + 10);
 
     // Armor meter: green, yellow, then flashing red.
     const a = Phaser.Math.Clamp(d.armor, 0, 1);

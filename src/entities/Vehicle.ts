@@ -364,7 +364,8 @@ export class Vehicle {
   // Civilian lane keeping
 
   private spanFor(r: ReturnType<Road['sample']>, x: number): { left: number; right: number } {
-    if (r.count === 1) return r.spans[0];
+    // Traffic never takes the garage pit lane.
+    if (r.count === 1 || r.pit) return r.spans[0];
     const a = r.spans[0];
     const b = r.spans[1];
     const ca = (a.left + a.right) / 2;

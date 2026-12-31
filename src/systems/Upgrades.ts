@@ -1,7 +1,7 @@
 /**
- * Car upgrades. Passing a score milestone earns a pick; picks are made on
- * the stage-clear screen (choose 1 of 3). Upgrades stay with the run: losing
- * a car keeps them, and the checkpoint saves them for continues.
+ * Car upgrades, bought with cash in the garage after each stage. Upgrades
+ * stay with the run: losing a car keeps them, and the checkpoint saves them
+ * (and the cash) for continues.
  */
 
 export type UpgradeId = 'armor' | 'engine' | 'guns' | 'tires' | 'cargo' | 'ram';
@@ -71,46 +71,19 @@ export function totalLevels(u: UpgradeLevels): number {
   return UPGRADE_IDS.reduce((n, id) => n + u[id], 0);
 }
 
-/** Score needed for the nth upgrade (0-based). */
-export function milestone(n: number): number {
-  const fixed = [15000, 35000, 60000, 100000];
-  return n < fixed.length ? fixed[n] : 100000 + (n - fixed.length + 1) * 60000;
+/** Cash earned per point scored (spending cash never lowers the score). */
+export const CASH_PER_POINT = 0.1;
+
+/** Price of the next level of an upgrade (level being bought: 1..3). */
+export function upgradePrice(nextLevel: number): number {
+  return [0, 500, 1000, 1800][nextLevel] ?? Infinity;
 }
 
-/** How many upgrade milestones a score has passed. */
-export function milestonesReached(score: number): number {
-  let n = 0;
-  while (score >= milestone(n) && n < 100) n++;
-  return n;
-}
+/** Garage repair price per point of armor. */
+export const REPAIR_PER_POINT = 4;
 
-/** Upgrades earned but not yet chosen (capped by what's left to buy). */
-export function pendingPicks(score: number, u: UpgradeLevels): number {
-  const left = UPGRADE_IDS.length * MAX_LEVEL - totalLevels(u);
-  return Math.max(0, Math.min(left, milestonesReached(score) - totalLevels(u)));
-}
-
-/** Up to `n` different upgrades that aren't maxed, in random order. */
-export function pickChoices(u: UpgradeLevels, n = 3, rand: () => number = Math.random): UpgradeId[] {
-  const open = UPGRADE_IDS.filter((id) => u[id] < MAX_LEVEL);
-  for (let i = open.length - 1; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [open[i], open[j]] = [open[j], open[i]];
-  }
-  return open.slice(0, n);
-}
-
-/** Car model from total upgrades: Mk I, Mk II (4+), Mk III (9+). */
-export function carMark(u: UpgradeLevels): 1 | 2 | 3 {
-  const t = totalLevels(u);
-  return t >= 9 ? 3 : t >= 4 ? 2 : 1;
-}
-
-export function carTexture(mark: number): string {
-  return mark >= 3 ? 'player-car-mk3' : mark === 2 ? 'player-car-mk2' : 'player-car';
-}
-
-export const MARK_NAMES = ['', 'RUNNER MK I', 'RUNNER MK II', 'RUNNER MK III'];
+/** Garage prices for one load of each special. */
+export const SPECIAL_PRICES = { oil: 250, smoke: 250, missile: 350 } as const;
 
 /** The stat changes upgrades make, as multipliers/bonuses. */
 export function upgradeStats(u: UpgradeLevels) {

@@ -12,18 +12,20 @@ import { SPECIALS, Weapons } from '../systems/Weapons';
 import { DayNight } from '../systems/DayNight';
 import { SupplyStop } from '../systems/SupplyStop';
 import { type Checkpoint, freshCheckpoint, saveCheckpoint } from '../systems/Progress';
-import { stage, stageIndexAt, stageProgress, stageStart } from '../road/stages';
+import { STAGE_LENGTH, stage, stageIndexAt, stageProgress, stageStart } from '../road/stages';
 import { audio } from '../audio/Audio';
 import {
-  carMark,
-  MARK_NAMES,
-  milestonesReached,
-  pendingPicks,
+  CASH_PER_POINT,
+  MAX_LEVEL,
+  REPAIR_PER_POINT,
   sanitizeUpgrades,
+  SPECIAL_PRICES,
+  upgradePrice,
   upgradeStats,
   type UpgradeLevels,
 } from '../systems/Upgrades';
-import type { UpgradeSceneData } from './UpgradeScene';
+import { buildCarTexture } from '../art/carParts';
+import type { GarageShop } from './GarageScene';
 import { Menu } from '../ui/Menu';
 import { ZONES, zoneAt, zoneIndexAt } from '../road/zones';
 import type { HudData } from './HudScene';
@@ -67,9 +69,13 @@ export class GameScene extends Phaser.Scene {
   /** Armor fraction last frame, for the "armor critical" warning. */
   private lastArmor = 1;
   private smokeTick = 0;
-  /** Installed upgrades, and upgrade milestones already announced. */
+  /** Installed upgrades and unspent garage cash. */
   private upgrades!: UpgradeLevels;
-  private milestonesSeen = 0;
+  private cash = 0;
+  private scoreSeen = 0;
+  /** Which stage's garage was last visited (one visit each). */
+  private garageVisited = -1;
+  private carTexIndex = 0;
   private nextExtraLife = 0;
   private gameOver = false;
   private civiliansHit = 0;
@@ -89,6 +95,7 @@ export class GameScene extends Phaser.Scene {
     special: '',
     specialHint: '',
     armor: 1,
+    cash: 0,
     lives: 0,
     stage: 1,
     stageProgress: 0,
@@ -172,7 +179,9 @@ export class GameScene extends Phaser.Scene {
     }, this.distance);
     this.weapons = new Weapons(this, this.objects, this.traffic, this.fx);
     this.upgrades = sanitizeUpgrades(cp.upgrades);
-    this.milestonesSeen = milestonesReached(this.score);
+    this.cash = cp.cash ?? 0;
+    this.scoreSeen = this.score;
+    this.garageVisited = -1;
     this.applyUpgrades();
     this.objects.onMine = (x, w) => {
       const y = Road.screenAt(w, this.distance);
@@ -216,7 +225,7 @@ export class GameScene extends Phaser.Scene {
       [K.MINUS, 'drone'],
     ];
     this.spawnKeys = spawnMap.map(([code, kind]) => [this.input.keyboard!.addKey(code), kind]);
-    // Debug: T supply truck, Y fill specials, U repair armor, N next time of day, R river, F finish, G upgrade.
+    // Debug: T supply truck, Y fill specials, U repair armor, N next time of day, R river, F finish, G garage.
     this.toolKeys = [K.T, K.Y, K.U, K.N, K.R, K.F, K.G].map((k) => this.input.keyboard!.addKey(k));
 
     this.scene.launch('Hud');
@@ -263,7 +272,7 @@ export class GameScene extends Phaser.Scene {
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[2])) this.player.repair(this.player.maxArmor);
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[3])) this.dayNight.skip();
       if (Phaser.Input.Keyboard.JustDown(this.toolKeys[4])) this.road.forceNext('river');
-      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[6])) this.openUpgrades(1, () => {});
+      if (Phaser.Input.Keyboard.JustDown(this.toolKeys[6])) this.openGarage();
     }
 
     if (this.paused) {
@@ -300,6 +309,7 @@ export class GameScene extends Phaser.Scene {
     this.traffic.update(dt, this.distance, this.player);
     this.weapons.update(input, dt, this.distance, this.player);
 
+    this.checkGarage();
     this.checkRoadEdge();
     this.checkHazards();
     this.updateBoat();
@@ -320,12 +330,13 @@ export class GameScene extends Phaser.Scene {
       this.updateDamageFx();
     }
     this.checkExtraLife();
-    this.checkUpgradeMilestone();
+    this.updateCash();
 
     this.hud.score = this.score;
     this.hud.speed = this.player.status === 'driving' ? this.player.speed : 0;
     this.hud.crashes = this.crashes;
     this.hud.takedowns = this.takedowns;
+    this.hud.cash = this.cash;
     this.hud.armor = this.player.status === 'crashed' ? 0 : this.player.armorFraction;
     this.hud.lives = this.lives;
     this.hud.stage = this.stageIndex + 1;
@@ -620,6 +631,7 @@ export class GameScene extends Phaser.Scene {
       takedowns: this.takedowns,
       civilians: this.civiliansHit,
       upgrades: { ...this.upgrades },
+      cash: Math.floor(this.cash),
     };
     saveCheckpoint(this.checkpoint);
 
@@ -631,66 +643,92 @@ export class GameScene extends Phaser.Scene {
     this.game.events.emit('stage-clear', { title: `STAGE ${n} CLEAR`, lines, total });
     audio.sfx('extraLife');
     this.inputs.rumble(300, 0.3, 0.6);
-    // Upgrades earned during the stage are installed once the tally has shown.
-    const picks = pendingPicks(this.score, this.upgrades);
-    this.time.delayedCall(picks > 0 ? 3600 : 4200, () => {
-      if (this.gameOver) return;
-      if (picks > 0 && this.player.status !== 'crashed') {
-        this.openUpgrades(picks, () => {
-          this.traffic.holdEnemies(3);
-          this.announceStage();
-        });
-      } else {
-        this.announceStage();
-      }
+    this.time.delayedCall(4200, () => {
+      if (!this.gameOver) this.announceStage();
     });
   }
 
-  /** Apply the installed upgrades to the car and weapons. */
+  /** Apply the installed upgrades to the car (stats and look) and weapons. */
   private applyUpgrades(): void {
     const stats = upgradeStats(this.upgrades);
-    this.player.applyUpgrades(stats, carMark(this.upgrades));
+    // Alternate between two texture keys so the one on screen is never removed mid-frame.
+    this.carTexIndex ^= 1;
+    const key = buildCarTexture(this, `player-car-live-${this.carTexIndex}`, this.upgrades);
+    this.player.applyUpgrades(stats, key);
     this.weapons.gunLevel = stats.gunLevel;
     this.weapons.cargoMul = stats.cargoMul;
   }
 
-  /** Announce when the score passes an upgrade milestone. */
-  private checkUpgradeMilestone(): void {
-    if (this.gameOver) return;
-    const reached = milestonesReached(this.score);
-    if (reached <= this.milestonesSeen) return;
-    this.milestonesSeen = reached;
-    if (pendingPicks(this.score, this.upgrades) === 0) return;
-    this.game.events.emit('hud-message', 'UPGRADE EARNED - INSTALL AT CHECKPOINT', '#ffd23f');
-    audio.sfx('extraLife');
-    this.inputs.rumble(250, 0.3, 0.7);
+  /** Cash builds up with the score (and drops with score penalties). */
+  private updateCash(): void {
+    const d = this.score - this.scoreSeen;
+    this.scoreSeen = this.score;
+    this.cash = Math.max(0, this.cash + d * CASH_PER_POINT);
   }
 
-  /** Open the pick-1-of-3 screen (pauses this scene until done). */
-  private openUpgrades(picks: number, then: () => void): void {
-    if (this.scene.isActive('Upgrade')) return;
+  /** Driving under the garage roof opens the shop (once per garage). */
+  private checkGarage(): void {
+    const p = this.player;
+    if (p.status !== 'driving' || this.gameOver) return;
+    const w = Road.worldAt(p.y, this.distance);
+    if (!this.road.inGarage(p.x, w)) return;
+    const garage = Math.floor(w / STAGE_LENGTH);
+    if (garage === this.garageVisited) return;
+    this.garageVisited = garage;
+    this.openGarage();
+  }
+
+  /** Open the garage shop over the game (pauses this scene until the player leaves). */
+  private openGarage(): void {
+    if (this.scene.isActive('Garage')) return;
     audio.setEngine(false);
-    const markBefore = carMark(this.upgrades);
-    const data: UpgradeSceneData = {
-      levels: { ...this.upgrades },
-      picks,
-      onPick: (id) => {
-        this.upgrades[id] = Math.min(3, this.upgrades[id] + 1);
+    const p = this.player;
+    const save = () => {
+      this.checkpoint.upgrades = { ...this.upgrades };
+      this.checkpoint.cash = Math.floor(this.cash);
+      // Only saved checkpoints (stage 2 onwards) go to storage.
+      if (this.checkpoint.stage >= 1) saveCheckpoint(this.checkpoint);
+    };
+    const spend = (price: number): boolean => {
+      if (this.cash < price) return false;
+      this.cash -= price;
+      return true;
+    };
+    const shop: GarageShop = {
+      cash: () => Math.floor(this.cash),
+      levels: () => ({ ...this.upgrades }),
+      armor: () => ({ now: p.armor, max: p.maxArmor }),
+      ammo: () => ({ ...this.weapons.ammo }),
+      cargoMul: () => this.weapons.cargoMul,
+      repairCost: () => Math.ceil((p.maxArmor - p.armor) * REPAIR_PER_POINT),
+      buyUpgrade: (id) => {
+        const lvl = this.upgrades[id];
+        if (lvl >= MAX_LEVEL || !spend(upgradePrice(lvl + 1))) return false;
+        this.upgrades[id] = lvl + 1;
         this.applyUpgrades();
-        this.checkpoint.upgrades = { ...this.upgrades };
-        // Only save if the checkpoint is a saved one (stage 2 onwards).
-        if (this.checkpoint.stage >= 1) saveCheckpoint(this.checkpoint);
+        save();
+        return true;
       },
-      onDone: () => {
-        const mark = carMark(this.upgrades);
-        if (mark > markBefore) {
-          this.game.events.emit('hud-message', `${MARK_NAMES[mark]} READY`, '#ffd23f');
-          this.fx.popup(this.player.x, this.player.y - 40, MARK_NAMES[mark], '#ffd23f');
-        }
-        then();
+      repair: () => {
+        const cost = Math.ceil((p.maxArmor - p.armor) * REPAIR_PER_POINT);
+        if (cost <= 0 || !spend(cost)) return false;
+        p.repair(p.maxArmor);
+        save();
+        return true;
+      },
+      buySpecial: (kind) => {
+        if (!spend(SPECIAL_PRICES[kind])) return false;
+        this.weapons.addSpecial(kind);
+        save();
+        return true;
+      },
+      leave: () => {
+        // Roll out of the garage and merge back onto the road.
+        p.release(p.x, p.y, Math.max(p.speed * 0.5, PLAYER.cruiseSpeed * 0.7), 1500);
+        this.traffic.holdEnemies(4);
       },
     };
-    this.scene.launch('Upgrade', data);
+    this.scene.launch('Garage', shop);
   }
 
   private onDestroyed(info: { hostile: boolean; blamed: boolean; score: number; label: string; x: number; y: number }): void {
@@ -724,7 +762,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private onBlur(): void {
-    if (!this.gameOver && !this.scene.isActive('Upgrade')) this.setPaused(true);
+    if (!this.gameOver && !this.scene.isActive('Garage')) this.setPaused(true);
   }
 
   private buildPauseLayer(): void {
@@ -775,7 +813,7 @@ export class GameScene extends Phaser.Scene {
         `traffic civ ${this.traffic.civilianCount}  enemies ${this.traffic.enemyCount}  shots ${this.traffic.projectiles.bulletCount}/${this.traffic.projectiles.bombCount}`,
         `keys 1-6 queue: ${PIECE_KINDS.map((k, i) => `${i + 1}${k.slice(0, 4)}`).join(' ')}`,
         `weapons ${this.weapons.debugText}`,
-        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U repair  N time  R river  F finish  G upgrade`,
+        `keys 7-0,- spawn: civ ram thr vip drone  T truck  Y ammo  U repair  N time  R river  F finish  G garage`,
       ].join('\n'),
     );
   }

@@ -1,7 +1,7 @@
 import Phaser from 'phaser';
 import { DAMAGE, DEPTH, GAME_WIDTH, PLAYER, PLAYER_ANCHOR_Y } from '../config';
 import type { InputState } from '../input/InputManager';
-import { carTexture, type UpgradeStats } from '../systems/Upgrades';
+import type { UpgradeStats } from '../systems/Upgrades';
 
 /** How fast a collision shove bleeds off (px/s^2). */
 const KNOCK_DECAY = 1500;
@@ -158,8 +158,8 @@ export class PlayerCar {
     this.speed = Phaser.Math.Clamp(this.speed + speedDelta, PLAYER.minSpeed, this.maxSpeed);
   }
 
-  /** Apply upgrade stats and the matching car model. Raising max armor adds the difference. */
-  applyUpgrades(stats: UpgradeStats, mark: number): void {
+  /** Apply upgrade stats and the car texture showing them. Raising max armor adds the difference. */
+  applyUpgrades(stats: UpgradeStats, textureKey: string): void {
     const gained = stats.maxArmor - this.maxArmor;
     this.maxArmor = stats.maxArmor;
     if (gained > 0) this.armor += gained;
@@ -171,7 +171,7 @@ export class PlayerCar {
     this.gripRestore = stats.gripRestore;
     this.mass = 1.4 * stats.massMul;
     this.ramDamageMul = stats.ramDamageMul;
-    this.carKey = carTexture(mark);
+    this.carKey = textureKey;
     if (!this.boat) this.sprite.setTexture(this.carKey);
   }
 

@@ -213,7 +213,7 @@ export class Traffic {
       ? Road.worldAt(GAME_HEIGHT + 70, distance)
       : Road.worldAt(kind === 'truck' ? -110 : -70, distance);
     const r = this.road.sample(w, this.sample);
-    const span = r.spans[Math.floor(Math.random() * r.count)];
+    const span = r.pit ? r.spans[0] : r.spans[Math.floor(Math.random() * r.count)];
 
     const vkind: VehicleKind = kind === 'civilian' ? (Math.random() < 0.25 ? 'van' : 'sedan') : kind;
     const hw = vkind === 'spiker' || vkind === 'truck' ? 15 : 13;

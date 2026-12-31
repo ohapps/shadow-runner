@@ -1,4 +1,6 @@
 import Phaser from 'phaser';
+import { buildCarTexture } from './carParts';
+import { emptyUpgrades } from '../systems/Upgrades';
 import { generateVehicleTextures } from './vehicles';
 import { generateEnvironmentTextures } from './environment';
 
@@ -8,8 +10,6 @@ import { generateEnvironmentTextures } from './environment';
  */
 export function generateTextures(scene: Phaser.Scene): void {
   playerCar(scene);
-  playerCarMk(scene, 2);
-  playerCarMk(scene, 3);
   pixel(scene);
   spark(scene);
   tree(scene);
@@ -125,132 +125,9 @@ function make(scene: Phaser.Scene): Phaser.GameObjects.Graphics {
   return scene.make.graphics({ x: 0, y: 0 }, false);
 }
 
-/** The Shadow Runner interceptor: matte graphite body, cyan accent lines. */
+/** The stock Shadow Runner interceptor (upgraded builds are drawn by carParts). */
 function playerCar(scene: Phaser.Scene): void {
-  const g = make(scene);
-  const w = 28;
-  const h = 52;
-
-  // tyres
-  g.fillStyle(0x0b0b0d);
-  g.fillRect(0, 8, 4, 12);
-  g.fillRect(w - 4, 8, 4, 12);
-  g.fillRect(0, 34, 4, 13);
-  g.fillRect(w - 4, 34, 4, 13);
-
-  // body
-  g.fillStyle(0x3a3f4b);
-  g.fillRoundedRect(3, 2, w - 6, h - 4, 6);
-  // darker side panels
-  g.fillStyle(0x2a2e37);
-  g.fillRect(3, 14, 3, 26);
-  g.fillRect(w - 6, 14, 3, 26);
-
-  // windshield + rear glass
-  g.fillStyle(0x1a6c86);
-  g.fillRoundedRect(7, 14, w - 14, 9, 2);
-  g.fillStyle(0x15485a);
-  g.fillRoundedRect(8, 34, w - 16, 6, 2);
-  // roof
-  g.fillStyle(0x30343e);
-  g.fillRect(8, 23, w - 16, 11);
-
-  // cyan accent stripes
-  g.fillStyle(0x3fe0ff);
-  g.fillRect(6, 4, 2, 9);
-  g.fillRect(w - 8, 4, 2, 9);
-  g.fillRect(9, 42, w - 18, 2);
-
-  // headlights + tail lights
-  g.fillStyle(0xfff6c8);
-  g.fillRect(6, 2, 4, 2);
-  g.fillRect(w - 10, 2, 4, 2);
-  g.fillStyle(0xff3344);
-  g.fillRect(6, h - 4, 4, 2);
-  g.fillRect(w - 10, h - 4, 4, 2);
-
-  g.generateTexture('player-car', w, h);
-  g.destroy();
-}
-
-/**
- * Upgraded interceptors (same 28x52 footprint so handling is unchanged).
- * Mk II: bolted armor plates, push bar, amber accents.
- * Mk III: heavy plating, rear wing, twin exhaust glow, gold accents.
- */
-function playerCarMk(scene: Phaser.Scene, mark: 2 | 3): void {
-  const g = make(scene);
-  const w = 28;
-  const h = 52;
-  const accent = mark === 3 ? 0xffd23f : 0xffb13b;
-
-  // tyres (wider on the Mk III)
-  g.fillStyle(0x0b0b0d);
-  const tw = mark === 3 ? 5 : 4;
-  g.fillRect(0, 8, tw, 12);
-  g.fillRect(w - tw, 8, tw, 12);
-  g.fillRect(0, 34, tw, 13);
-  g.fillRect(w - tw, 34, tw, 13);
-
-  // body
-  g.fillStyle(mark === 3 ? 0x2c3038 : 0x3a3f4b);
-  g.fillRoundedRect(3, 2, w - 6, h - 4, 6);
-  // armor plates down the sides, with rivets
-  g.fillStyle(mark === 3 ? 0x6a7282 : 0x565d6c);
-  g.fillRect(3, 12, 4, 30);
-  g.fillRect(w - 7, 12, 4, 30);
-  g.fillStyle(0x9aa3b4);
-  for (let y = 15; y < 42; y += 8) {
-    g.fillRect(4, y, 2, 2);
-    g.fillRect(w - 6, y, 2, 2);
-  }
-  // front push bar
-  g.fillStyle(0x777f8e);
-  g.fillRect(4, 0, w - 8, 3);
-  g.fillStyle(0x2a2e37);
-  for (let x = 7; x < w - 7; x += 4) g.fillRect(x, 0, 2, 3);
-
-  // windshield + rear glass (armored slit on the Mk III)
-  g.fillStyle(0x1a6c86);
-  if (mark === 3) g.fillRoundedRect(8, 15, w - 16, 6, 2);
-  else g.fillRoundedRect(7, 14, w - 14, 9, 2);
-  g.fillStyle(0x15485a);
-  g.fillRoundedRect(9, 34, w - 18, 5, 2);
-  // roof with a centre stripe
-  g.fillStyle(mark === 3 ? 0x24272e : 0x30343e);
-  g.fillRect(8, 22, w - 16, 12);
-  g.fillStyle(accent);
-  g.fillRect(w / 2 - 1, 4, 2, 9);
-  g.fillRect(w / 2 - 1, 23, 2, 10);
-
-  // headlights
-  g.fillStyle(0xfff6c8);
-  g.fillRect(6, 3, 4, 2);
-  g.fillRect(w - 10, 3, 4, 2);
-
-  if (mark === 3) {
-    // rear wing
-    g.fillStyle(0x15171c);
-    g.fillRect(1, h - 9, w - 2, 4);
-    g.fillStyle(accent);
-    g.fillRect(1, h - 9, w - 2, 1);
-    // twin exhaust glow
-    g.fillStyle(0xff7a20);
-    g.fillRect(8, h - 3, 3, 3);
-    g.fillRect(w - 11, h - 3, 3, 3);
-    g.fillStyle(0xffe08a);
-    g.fillRect(9, h - 2, 1, 2);
-    g.fillRect(w - 10, h - 2, 1, 2);
-  } else {
-    g.fillStyle(accent);
-    g.fillRect(9, 42, w - 18, 2);
-    g.fillStyle(0xff3344);
-    g.fillRect(6, h - 4, 4, 2);
-    g.fillRect(w - 10, h - 4, 4, 2);
-  }
-
-  g.generateTexture(mark === 3 ? 'player-car-mk3' : 'player-car-mk2', w, h);
-  g.destroy();
+  buildCarTexture(scene, 'player-car', emptyUpgrades());
 }
 
 function pixel(scene: Phaser.Scene): void {

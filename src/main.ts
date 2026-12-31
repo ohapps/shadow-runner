@@ -8,7 +8,7 @@ import { HudScene } from './scenes/HudScene';
 import { GameOverScene } from './scenes/GameOverScene';
 import { SettingsScene } from './scenes/SettingsScene';
 import { ControlsScene } from './scenes/ControlsScene';
-import { UpgradeScene } from './scenes/UpgradeScene';
+import { GarageScene } from './scenes/GarageScene';
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -26,7 +26,7 @@ const config: Phaser.Types.Core.GameConfig = {
     keyboard: true,
     gamepad: true,
   },
-  scene: [BootScene, PreloadScene, TitleScene, GameScene, HudScene, GameOverScene, SettingsScene, ControlsScene, UpgradeScene],
+  scene: [BootScene, PreloadScene, TitleScene, GameScene, HudScene, GameOverScene, SettingsScene, ControlsScene, GarageScene],
 };
 
 const game = new Phaser.Game(config);
