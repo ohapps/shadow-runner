@@ -211,7 +211,7 @@ export class InputManager {
     const kbSwitch = kPressed('switch');
     const kbPause = JustDown(k.pause) || JustDown(k.pauseAlt);
     const kbConfirm = JustDown(k.confirm) || kbFirePressed;
-    const kbBack = kbPause && k.pause.isDown;
+    const kbBack = JustDown(k.pause);
     const kbDebug = JustDown(k.debug) || JustDown(k.debugAlt);
 
     const kbActive =

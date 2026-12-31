@@ -11,6 +11,7 @@ import { ControlsScene } from './scenes/ControlsScene';
 import { GarageScene } from './scenes/GarageScene';
 import { HowToPlayScene } from './scenes/HowToPlayScene';
 import { VictoryScene } from './scenes/VictoryScene';
+import { DifficultyScene } from './scenes/DifficultyScene';
 
 const config: Phaser.Types.Core.GameConfig = {
   type: Phaser.AUTO,
@@ -28,7 +29,7 @@ const config: Phaser.Types.Core.GameConfig = {
     keyboard: true,
     gamepad: true,
   },
-  scene: [BootScene, PreloadScene, TitleScene, GameScene, HudScene, GameOverScene, SettingsScene, ControlsScene, GarageScene, HowToPlayScene, VictoryScene],
+  scene: [BootScene, PreloadScene, TitleScene, GameScene, HudScene, GameOverScene, SettingsScene, ControlsScene, GarageScene, HowToPlayScene, VictoryScene, DifficultyScene],
 };
 
 const game = new Phaser.Game(config);

@@ -36,18 +36,37 @@ Browsers only allow sound after the first key press or click, so press a key or 
 Your car has an armor meter (top centre). Hits wear it down and the car is lost when it runs out:
 scraping the road edge bounces you back for a little damage, while barriers, mines, bullets,
 bombs, Thresher blades and enemy rams cost more. Only driving off a bridge into the river loses
-the car outright. The supply truck fully repairs the car and clearing a stage repairs half.
-You start with 3 reserve cars and earn another every 20,000 points.
+the car outright. The supply truck fully repairs the car and clearing a stage repairs some
+of it, depending on the difficulty.
 
 ## Garage and upgrades
 
-Scoring also earns cash (10% of every point; spending it never lowers your score). After each
+Scoring also earns cash (10% of every point before the difficulty multiplier; spending it never lowers your score). After each
 checkpoint a pit lane branches off to the right: drive into it and the garage opens. There you
 can buy upgrades (armor, engine, guns, tires, cargo hold, ram plating; 3 levels each, $500 /
 $1,000 / $1,800), a repair, or loads of special ammo. The car sits on a turntable and the
 preview shows the selected part fitted, with before/after stats. Each upgrade adds a visible
 part to the car. Upgrades and cash are kept when you lose a car and saved with the checkpoint.
 Skip the pit lane to save your cash for later.
+
+## Difficulty
+
+New Game asks for a level, which is locked in for the whole run (tuning lives in
+`src/systems/Difficulty.ts`). Road features and enemy types arrive in the same stages on every level.
+
+| | Easy | Normal | Hard |
+|---|---|---|---|
+| Damage taken | 1x | 1.4x | 1.75x |
+| Spare cars at the start | 3 | 2 | 1 |
+| Extra car every | 20,000 | 45,000 | 80,000 |
+| Armor repaired per stage | 50% | 25% | none |
+| Wait between supply trucks | 1x | 1.3x | 1.7x |
+| Continues per run | unlimited | 3 | 1 |
+| Juggernaut health | 1x | 1.4x | 1.7x |
+| Score | 1x | 1.5x | 2x |
+
+Normal and Hard also put more enemies on the road at once, and they attack faster. Continuing from
+the title screen uses up a continue too. The LVL column in the high-score table shows E, N or H.
 
 ## Stages and continues
 

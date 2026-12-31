@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
-import { COLORS, GAME_HEIGHT, GAME_WIDTH, RULES } from '../config';
+import { COLORS, GAME_HEIGHT, GAME_WIDTH } from '../config';
 import { InputManager } from '../input/InputManager';
 import { addScore, entryForRun, loadScores, qualifies, type ScoreEntry } from '../systems/HighScores';
 import { audio } from '../audio/Audio';
 import type { Checkpoint } from '../systems/Progress';
+import { continuesLeft, difficultyOf, type DifficultyId } from '../systems/Difficulty';
 import { stage } from '../road/stages';
 import { Menu } from '../ui/Menu';
 
@@ -21,7 +22,8 @@ export interface GameOverData {
   civilians: number;
   /** Stage reached (1-based). */
   stage: number;
-  /** Where a continue would restart; absent = no continue offered. */
+  difficulty?: DifficultyId;
+  /** Where a continue would restart (offered if the run has continues left); absent after the ending. */
   checkpoint?: Checkpoint;
   /** The final boss was beaten in this run (from the ending, or a later Overtime game over). */
   won?: boolean;
@@ -67,6 +69,7 @@ export class GameOverScene extends Phaser.Scene {
       civilians: data.civilians ?? 0,
       stage: data.stage ?? 1,
       checkpoint: data.checkpoint,
+      difficulty: data.difficulty ?? data.checkpoint?.difficulty ?? 'easy',
       won: data.won ?? data.checkpoint?.won ?? false,
       runId: data.runId ?? data.checkpoint?.runId,
       continues: data.continues ?? data.checkpoint?.continues ?? 0,
@@ -98,10 +101,10 @@ export class GameOverScene extends Phaser.Scene {
         color: COLORS.ui,
       })
       .setOrigin(0.5);
-    const stats = [`${d.won ? '★ ' : ''}STAGE ${d.stage}`, `${d.miles.toFixed(1)} MI`, `TAKEDOWNS ${d.takedowns}`];
+    const stats = [difficultyOf(d.difficulty).name, `${d.won ? '★ ' : ''}STAGE ${d.stage}`, `${d.miles.toFixed(1)} MI`, `TAKEDOWNS ${d.takedowns}`];
     if (d.civilians > 0) stats.push(`CIVILIANS HIT ${d.civilians}`);
     this.add
-      .text(GAME_WIDTH / 2, 188, stats.join('    '), { fontFamily: FONT, fontSize: '13px', color: COLORS.uiDim })
+      .text(GAME_WIDTH / 2, 188, stats.join('   '), { fontFamily: FONT, fontSize: '13px', color: COLORS.uiDim })
       .setOrigin(0.5);
 
     this.prompt = this.add
@@ -112,7 +115,7 @@ export class GameOverScene extends Phaser.Scene {
     this.buildEntry();
     this.entryLayer.setVisible(false);
 
-    if (d.checkpoint) this.showContinue(d.checkpoint);
+    if (d.checkpoint && continuesLeft(d.checkpoint) > 0) this.showContinue(d.checkpoint);
     else this.endRun();
   }
 
@@ -121,6 +124,9 @@ export class GameOverScene extends Phaser.Scene {
     this.mode = 'continue';
     this.countLeft = CONTINUE_TIME;
     const s = stage(cp.stage);
+    const cars = difficultyOf(cp.difficulty).lives;
+    const left = continuesLeft(cp);
+    const limit = left === Infinity ? '' : left === 1 ? '\nTHIS IS YOUR LAST CONTINUE' : `\n${left} CONTINUES LEFT`;
     const title = this.add
       .text(GAME_WIDTH / 2, 280, 'CONTINUE?', {
         fontFamily: FONT,
@@ -138,7 +144,7 @@ export class GameOverScene extends Phaser.Scene {
       .text(
         GAME_WIDTH / 2,
         420,
-        `RESTART STAGE ${s.number} - ${s.name}\nWITH SCORE ${cp.score.toLocaleString('en-US')} AND ${RULES.startLives} FRESH CARS`,
+        `RESTART STAGE ${s.number} - ${s.name}\nWITH SCORE ${cp.score.toLocaleString('en-US')} AND ${cars} SPARE CAR${cars === 1 ? '' : 'S'}${limit}`,
         { fontFamily: FONT, fontSize: '13px', color: COLORS.uiDim, align: 'center', lineSpacing: 4 },
       )
       .setOrigin(0.5);
@@ -319,6 +325,7 @@ export class GameOverScene extends Phaser.Scene {
       continues: d.continues ?? 0,
       runId: d.runId,
       won: d.won || undefined,
+      difficulty: d.difficulty,
     };
     const { list, rank } = addScore(entry);
     audio.sfx(rank >= 0 ? 'extraLife' : 'menuSelect');
@@ -340,7 +347,7 @@ export class GameOverScene extends Phaser.Scene {
     const cols = this.add
       .text(GAME_WIDTH / 2, top + 30, TABLE_HEADER, {
         fontFamily: FONT,
-        fontSize: '13px',
+        fontSize: '16px',
         color: COLORS.uiDim,
       })
       .setOrigin(0.5);
@@ -366,11 +373,11 @@ export class GameOverScene extends Phaser.Scene {
 }
 
 /** Fixed-width row so columns line up in the monospace font. */
-export function formatRow(rank: string, name: string, score: string, stage: string, cont: string): string {
-  return `${rank.padStart(2)}  ${name.padEnd(4)} ${score.padStart(9)}  ${stage.padStart(5)}  ${cont.padStart(4)}`;
+export function formatRow(rank: string, name: string, score: string, level: string, stage: string, cont: string): string {
+  return `${rank.padStart(2)}  ${name.padEnd(4)} ${score.padStart(9)}  ${level.padStart(3)}  ${stage.padStart(5)}  ${cont.padStart(4)}`;
 }
 
-export const TABLE_HEADER = formatRow('#', 'NAME', 'SCORE', 'STAGE', 'CONT');
+export const TABLE_HEADER = formatRow('#', 'NAME', 'SCORE', 'LVL', 'STAGE', 'CONT');
 
 /** One high-score table row. */
 export function scoreRow(i: number, e: ScoreEntry): string {
@@ -378,6 +385,7 @@ export function scoreRow(i: number, e: ScoreEntry): string {
     `${i + 1}`,
     e.won ? `${e.name}★` : e.name,
     e.score.toLocaleString('en-US'),
+    difficultyOf(e.difficulty).tag,
     e.stage ? `${e.stage}` : '-',
     e.continues === undefined ? '-' : `${e.continues}`,
   );

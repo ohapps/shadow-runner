@@ -97,11 +97,7 @@ export const DEPTH = {
 
 /** Game loop rules (Phase 5). */
 export const RULES = {
-  /** Reserve cars at the start of a game (and after a continue). */
-  startLives: 3,
   maxLives: 6,
-  /** An extra car at every multiple of this score (armor makes cars last longer). */
-  extraLifeEvery: 20000,
   /** ms between the final crash and the game-over screen. */
   gameOverDelay: 2600,
 } as const;
@@ -127,8 +123,6 @@ export const DAMAGE = {
   ramHard: 9,
   /** ms after a collision hit before another collision can do damage. */
   hitCooldown: 500,
-  /** Fraction of max armor restored on clearing a stage (the supply truck restores all). */
-  stageRepair: 0.5,
   /** Below these fractions the car smokes / burns. */
   smokeAt: 0.5,
   fireAt: 0.25,

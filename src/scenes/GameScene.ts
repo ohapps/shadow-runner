@@ -12,6 +12,7 @@ import { SPECIALS, Weapons } from '../systems/Weapons';
 import { DayNight } from '../systems/DayNight';
 import { SupplyStop } from '../systems/SupplyStop';
 import { type Checkpoint, freshCheckpoint, saveCheckpoint } from '../systems/Progress';
+import { difficultyOf, type Difficulty, type DifficultyId } from '../systems/Difficulty';
 import { ARENA_START, FINAL_INDEX, isOvertime, stage, stageIndexAt, stageProgress, stageStart } from '../road/stages';
 import { Boss, type BossEnv } from '../entities/Boss';
 import { audio } from '../audio/Audio';
@@ -30,6 +31,7 @@ import type { GarageShop } from './GarageScene';
 import { Menu } from '../ui/Menu';
 import { ZONES, zoneAt, zoneIndexAt } from '../road/zones';
 import type { HudData } from './HudScene';
+import { BOSS_BONUS } from './VictoryScene';
 
 const FONT = '"Courier New", monospace';
 
@@ -48,6 +50,8 @@ export class GameScene extends Phaser.Scene {
   private supplyStop: SupplyStop | null = null;
   /** Where a continue restarts this run: the start of the current stage. */
   private checkpoint!: Checkpoint;
+  /** The run's difficulty level. */
+  private level!: Difficulty;
   /** 0-based stage the player is on. */
   private stageIndex = 0;
   /** Per-stage stats for the clear bonus. */
@@ -120,10 +124,11 @@ export class GameScene extends Phaser.Scene {
 
   /**
    * `checkpoint` continues a run from the start of a stage; omit it for a new
-   * game. `lives` carries the reserve cars into Overtime after the ending.
+   * game at `difficulty`. `lives` carries the reserve cars into Overtime after the ending.
    */
-  create(data?: { checkpoint?: Checkpoint; lives?: number }): void {
-    const cp = data?.checkpoint ?? freshCheckpoint();
+  create(data?: { checkpoint?: Checkpoint; lives?: number; difficulty?: DifficultyId }): void {
+    const cp = data?.checkpoint ?? freshCheckpoint(difficultyOf(data?.difficulty).id);
+    this.level = difficultyOf(cp.difficulty);
     const continuing = !!data?.checkpoint && data.lives === undefined;
     this.checkpoint = { ...cp };
     this.stageIndex = cp.stage;
@@ -135,13 +140,13 @@ export class GameScene extends Phaser.Scene {
     this.paused = false;
     // The scene clock's paused flag survives a restart; make sure it's running.
     this.time.paused = false;
-    this.lives = data?.lives ?? RULES.startLives;
+    this.lives = data?.lives ?? this.level.lives;
     this.boss = null;
     this.bossWarned = false;
     this.victory = false;
     this.slowmo = 0;
     this.lastBossHit = 0;
-    this.nextExtraLife = (Math.floor(cp.score / RULES.extraLifeEvery) + 1) * RULES.extraLifeEvery;
+    this.nextExtraLife = (Math.floor(cp.score / this.level.extraLifeEvery) + 1) * this.level.extraLifeEvery;
     this.gameOver = false;
     this.lastArmor = 1;
     this.civiliansHit = cp.civilians;
@@ -198,6 +203,8 @@ export class GameScene extends Phaser.Scene {
         audio.sfx('alert');
       },
     }, this.distance);
+    this.traffic.aggression = this.level.aggression;
+    this.traffic.supplyScale = this.level.supply;
     this.weapons = new Weapons(this, this.objects, this.traffic, this.fx);
     this.upgrades = sanitizeUpgrades(cp.upgrades);
     this.cash = cp.cash ?? 0;
@@ -355,7 +362,7 @@ export class GameScene extends Phaser.Scene {
     if (this.player.status === 'driving') {
       // Score: distance covered, with a bonus for driving fast.
       const fast = this.player.speed / PLAYER.maxSpeed;
-      this.score += dy * 0.05 * (1 + fast);
+      this.score += dy * 0.05 * (1 + fast) * this.level.score;
       this.updateDamageFx();
     }
     this.checkExtraLife();
@@ -516,7 +523,7 @@ export class GameScene extends Phaser.Scene {
   private damagePlayer(amount: number, collision: boolean): void {
     const p = this.player;
     if (p.status !== 'driving' || !p.canBeHit(collision)) return;
-    const destroyed = p.damage(amount, collision);
+    const destroyed = p.damage(amount * this.level.damage, collision);
     if (destroyed) {
       this.crashPlayer();
       return;
@@ -578,7 +585,7 @@ export class GameScene extends Phaser.Scene {
   private checkExtraLife(): void {
     if (this.gameOver) return;
     while (this.score >= this.nextExtraLife) {
-      this.nextExtraLife += RULES.extraLifeEvery;
+      this.nextExtraLife += this.level.extraLifeEvery;
       if (this.lives < RULES.maxLives) {
         this.lives++;
         this.game.events.emit('hud-message', 'EXTRA CAR!', '#3fff8a');
@@ -634,7 +641,7 @@ export class GameScene extends Phaser.Scene {
       this.inputs.rumble(400, 0.4, 0.4);
     }
     if (!this.boss && !this.victory && w > ARENA_START + 400) {
-      this.boss = new Boss(this, GAME_WIDTH / 2, this.bossEnv());
+      this.boss = new Boss(this, GAME_WIDTH / 2, this.bossEnv(), this.level.bossHealth, this.level.bossRate);
       this.weapons.setBoss(this.boss);
       audio.music('boss');
       this.fx.shake(600, 0.01);
@@ -698,8 +705,9 @@ export class GameScene extends Phaser.Scene {
         else audio.sfx('bombDrop');
       },
       phaseChanged: (phase) => {
-        this.score += 5000;
-        this.fx.popup(this.boss?.x ?? GAME_WIDTH / 2, (this.boss?.y ?? 200) + 40, '+5000', '#ffd23f');
+        const points = 5000 * this.level.score;
+        this.score += points;
+        this.fx.popup(this.boss?.x ?? GAME_WIDTH / 2, (this.boss?.y ?? 200) + 40, `+${points}`, '#ffd23f');
         const msg = phase === 2 ? 'TURRETS DOWN\nHIT THE HANGAR WHEN IT OPENS' : 'HANGAR DESTROYED\nTHE CORE IS EXPOSED - SUPPLY TRUCK INBOUND';
         this.game.events.emit('hud-message', msg, '#ffb13b', 3000);
       },
@@ -715,7 +723,7 @@ export class GameScene extends Phaser.Scene {
     this.traffic.stageBreak(999);
     this.objects.clearAll();
     this.fx.explosion(x, y, 2);
-    this.fx.popup(x, y, '+25000', '#ffd23f');
+    this.fx.popup(x, y, `+${BOSS_BONUS * this.level.score}`, '#ffd23f');
     this.player.repair(this.player.maxArmor);
     this.inputs.rumble(1200, 1, 1);
     audio.music(null);
@@ -736,6 +744,7 @@ export class GameScene extends Phaser.Scene {
         stageCivilians: this.stageCivilians,
         stageTime: this.stageTime,
         runId: cp.runId,
+        difficulty: cp.difficulty,
         upgrades: { ...this.upgrades },
         cash: Math.floor(this.cash),
       });
@@ -796,12 +805,14 @@ export class GameScene extends Phaser.Scene {
     if (this.stageCivilians === 0) lines.push(['NO CIVILIANS HIT', 500 * n]);
     const timeBonus = Math.max(0, 120 - secs) * 10 * n;
     if (timeBonus > 0) lines.push([`TIME ${Math.floor(secs / 60)}:${(secs % 60).toString().padStart(2, '0')}`, timeBonus]);
+    for (const line of lines) line[1] = Math.round(line[1] * this.level.score);
     const total = lines.reduce((a, [, v]) => a + v, 0);
     this.score += total;
 
     this.stageIndex++;
     this.checkpoint = {
       runId: this.checkpoint.runId,
+      difficulty: this.checkpoint.difficulty,
       stage: this.stageIndex,
       score: Math.floor(this.score),
       continues: this.checkpoint.continues,
@@ -814,7 +825,7 @@ export class GameScene extends Phaser.Scene {
     saveCheckpoint(this.checkpoint);
 
     // Patch the car up between stages.
-    if (this.player.status !== 'crashed') this.player.repair(this.player.maxArmor * DAMAGE.stageRepair);
+    if (this.player.status !== 'crashed') this.player.repair(this.player.maxArmor * this.level.stageRepair);
     this.traffic.stageBreak(6);
     this.dayNight.setTime(stage(this.stageIndex).time);
     this.resetStageStats();
@@ -837,11 +848,11 @@ export class GameScene extends Phaser.Scene {
     this.weapons.cargoMul = stats.cargoMul;
   }
 
-  /** Cash builds up with the score (and drops with score penalties). */
+  /** Cash builds up with the score (and drops with score penalties), without the difficulty's score multiplier. */
   private updateCash(): void {
     const d = this.score - this.scoreSeen;
     this.scoreSeen = this.score;
-    this.cash = Math.max(0, this.cash + d * CASH_PER_POINT);
+    this.cash = Math.max(0, this.cash + (d / this.level.score) * CASH_PER_POINT);
   }
 
   /** Driving under the garage roof opens the shop (once per garage). */
@@ -916,13 +927,15 @@ export class GameScene extends Phaser.Scene {
       // Enemies wrecking themselves (or each other) earn nothing.
       if (!info.blamed) return;
       this.takedowns++;
-      this.score += info.score;
-      this.fx.popup(info.x, info.y - 20, `${info.label} +${info.score}`, COLORS.uiAccent);
+      const points = Math.round(info.score * this.level.score);
+      this.score += points;
+      this.fx.popup(info.x, info.y - 20, `${info.label} +${points}`, COLORS.uiAccent);
     } else if (info.blamed) {
       this.civiliansHit++;
       this.stageCivilians++;
-      this.score = Math.max(0, this.score - TRAFFIC.civilianPenalty);
-      this.fx.popup(info.x, info.y - 20, `CIVILIAN -${TRAFFIC.civilianPenalty}`, '#ff5a4a');
+      const penalty = TRAFFIC.civilianPenalty * this.level.score;
+      this.score = Math.max(0, this.score - penalty);
+      this.fx.popup(info.x, info.y - 20, `CIVILIAN -${penalty}`, '#ff5a4a');
     }
   }
 
@@ -955,19 +968,25 @@ export class GameScene extends Phaser.Scene {
         color: COLORS.ui,
       })
       .setOrigin(0.5);
+    const levelText = this.add
+      .text(GAME_WIDTH / 2, 268, this.level.name, { fontFamily: FONT, fontSize: '14px', fontStyle: 'bold', color: this.level.color })
+      .setOrigin(0.5);
     this.pauseHint = this.add
       .text(GAME_WIDTH / 2, 620, '', { fontFamily: FONT, fontSize: '13px', color: COLORS.uiDim })
       .setOrigin(0.5);
     this.pauseMenu = new Menu(this, GAME_WIDTH / 2, 320, [
       { label: () => 'RESUME', select: () => this.setPaused(false) },
-      { label: () => 'RESTART', select: () => this.scene.restart() },
+      this.level.continues === Infinity
+        ? { label: () => 'RESTART', select: () => this.scene.restart() }
+        : // With limited continues, replaying a checkpoint for free would be a way around them.
+          { label: () => 'START OVER', select: () => this.scene.restart({ difficulty: this.level.id }) },
       { label: () => 'HOW TO PLAY', select: () => this.scene.launch('HowToPlay', { from: 'Game' }) },
       { label: () => 'CONTROLS', select: () => this.scene.launch('Controls', { from: 'Game' }) },
       { label: () => 'SETTINGS', select: () => this.scene.launch('Settings', { from: 'Game' }) },
       { label: () => 'QUIT TO TITLE', select: () => this.scene.start('Title') },
     ]);
     this.pauseLayer = this.add
-      .container(0, 0, [shade, title, this.pauseHint, this.pauseMenu.container])
+      .container(0, 0, [shade, title, levelText, this.pauseHint, this.pauseMenu.container])
       .setDepth(DEPTH.overlay)
       .setVisible(false);
   }

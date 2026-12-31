@@ -4,6 +4,8 @@
  * changing it. InputManager reads bindings every frame, so changes apply at once.
  */
 
+import { type DifficultyId, isDifficultyId } from './Difficulty';
+
 export type BindAction = 'fire' | 'special' | 'switch' | 'gas' | 'brake';
 
 export const BIND_ACTIONS: BindAction[] = ['fire', 'special', 'switch', 'gas', 'brake'];
@@ -21,6 +23,8 @@ export interface Settings {
   sfx: number; // 0..1
   rumble: boolean;
   shake: boolean;
+  /** Last difficulty picked for a new game. */
+  difficulty: DifficultyId;
   /** Keyboard key codes per action (first is primary). */
   keys: Record<BindAction, number[]>;
   /** Standard-gamepad button indices per action (first is primary). */
@@ -35,6 +39,7 @@ function defaults(): Settings {
     sfx: 0.8,
     rumble: true,
     shake: true,
+    difficulty: 'normal',
     keys: {
       fire: [32, 74], // Space, J
       special: [75, 16], // K, Shift
@@ -71,6 +76,7 @@ function load(): Settings {
       sfx: num(p.sfx, d.sfx),
       rumble: typeof p.rumble === 'boolean' ? p.rumble : d.rumble,
       shake: typeof p.shake === 'boolean' ? p.shake : d.shake,
+      difficulty: isDifficultyId(p.difficulty) ? p.difficulty : d.difficulty,
       keys: binds(p.keys, d.keys),
       pad: binds(p.pad, d.pad),
     };

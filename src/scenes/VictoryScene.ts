@@ -7,6 +7,7 @@ import { Scenery } from '../road/Scenery';
 import { FINAL_INDEX } from '../road/stages';
 import { buildCarTexture } from '../art/carParts';
 import { saveCheckpoint, type Checkpoint } from '../systems/Progress';
+import { difficultyOf, type DifficultyId } from '../systems/Difficulty';
 import { sanitizeUpgrades, type UpgradeLevels } from '../systems/Upgrades';
 import { recordWin } from '../systems/HighScores';
 import { Menu, FONT } from '../ui/Menu';
@@ -22,6 +23,7 @@ export interface VictoryData {
   stageCivilians: number;
   stageTime: number;
   runId: string;
+  difficulty: DifficultyId;
   upgrades: UpgradeLevels;
   cash: number;
 }
@@ -129,6 +131,8 @@ export class VictoryScene extends Phaser.Scene {
     lines.push(['JUGGERNAUT DESTROYED', BOSS_BONUS]);
     if (d.lives > 0) lines.push([`SPARE CARS x${d.lives}`, d.lives * SPARE_CAR_BONUS]);
     if (d.continues === 0) lines.push(['NO CONTINUES', NO_CONTINUE_BONUS]);
+    const level = difficultyOf(d.difficulty);
+    for (const line of lines) line[1] = Math.round(line[1] * level.score);
     const total = lines.reduce((a, [, v]) => a + v, 0);
     this.finalScore = d.score + total;
 
@@ -148,7 +152,7 @@ export class VictoryScene extends Phaser.Scene {
     this.tweens.add({ targets: title, scale: { from: 1.4, to: 1 }, alpha: { from: 0, to: 1 }, duration: 600, ease: 'Back.Out' });
 
     const startScore = this.add
-      .text(GAME_WIDTH / 2, 210, `SCORE ${d.score.toLocaleString('en-US')}`, { fontFamily: FONT, fontSize: '16px', color: COLORS.uiDim })
+      .text(GAME_WIDTH / 2, 210, `${level.name}    SCORE ${d.score.toLocaleString('en-US')}`, { fontFamily: FONT, fontSize: '16px', color: COLORS.uiDim })
       .setOrigin(0.5);
     this.layer.add(startScore);
     lines.forEach(([label, value], i) => {
@@ -201,6 +205,7 @@ export class VictoryScene extends Phaser.Scene {
     // Save the Overtime checkpoint straight away, so the win (and the score) can't be lost.
     const cp: Checkpoint = {
       runId: d.runId,
+      difficulty: d.difficulty,
       stage: FINAL_INDEX + 1,
       score: this.finalScore,
       continues: d.continues,
@@ -362,6 +367,7 @@ export class VictoryScene extends Phaser.Scene {
       stage: FINAL_INDEX + 1,
       won: true,
       runId: d.runId,
+      difficulty: d.difficulty,
       continues: d.continues,
     });
   }
@@ -370,6 +376,7 @@ export class VictoryScene extends Phaser.Scene {
     const d = this.d;
     const cp: Checkpoint = {
       runId: d.runId,
+      difficulty: d.difficulty,
       stage: FINAL_INDEX + 1,
       score: this.finalScore,
       continues: d.continues,

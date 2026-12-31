@@ -1,3 +1,4 @@
+import { difficultyOf, type DifficultyId } from './Difficulty';
 import { emptyUpgrades, sanitizeUpgrades, type UpgradeLevels } from './Upgrades';
 
 /**
@@ -10,6 +11,8 @@ import { emptyUpgrades, sanitizeUpgrades, type UpgradeLevels } from './Upgrades'
 export interface Checkpoint {
   /** Identifies the run, so a continued run updates its high-score entry instead of adding another. */
   runId: string;
+  /** Fixed for the whole run. */
+  difficulty: DifficultyId;
   /** 0-based stage index to restart at. */
   stage: number;
   /** Score when the stage began. */
@@ -34,8 +37,8 @@ export function newRunId(): string {
 }
 
 /** Checkpoint for a brand-new run: the start of stage 1 with no score. */
-export function freshCheckpoint(): Checkpoint {
-  return { runId: newRunId(), stage: 0, score: 0, continues: 0, takedowns: 0, civilians: 0, upgrades: emptyUpgrades(), cash: 0 };
+export function freshCheckpoint(difficulty: DifficultyId): Checkpoint {
+  return { runId: newRunId(), difficulty, stage: 0, score: 0, continues: 0, takedowns: 0, civilians: 0, upgrades: emptyUpgrades(), cash: 0 };
 }
 
 export function loadCheckpoint(): Checkpoint | null {
@@ -46,6 +49,7 @@ export function loadCheckpoint(): Checkpoint | null {
     if (!c || typeof c.runId !== 'string' || !Number.isInteger(c.stage) || c.stage < 1 || !Number.isFinite(c.score)) return null;
     return {
       runId: c.runId,
+      difficulty: difficultyOf(c.difficulty).id,
       stage: c.stage,
       score: Math.max(0, Math.floor(c.score)),
       continues: Math.max(0, c.continues | 0),

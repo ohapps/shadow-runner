@@ -46,6 +46,10 @@ export class Traffic {
 
   /** Boss fight: no regular traffic or enemies spawn (the boss sends its own). */
   bossMode = false;
+  /** Added to the stage difficulty for enemy numbers, spawn gaps and fire rate (from the difficulty level). */
+  aggression = 0;
+  /** Multiplies the wait between supply trucks. */
+  supplyScale = 1;
   private civTimer = 1;
   private truckTimer: number = TRAFFIC.supplyFirst;
   private enemyTimer = 0;
@@ -105,7 +109,7 @@ export class Traffic {
     ctx.playerW = playerW;
     ctx.playerSpeed = driving ? player.speed : PLAYER.cruiseSpeed * 0.25;
     ctx.playerActive = driving && !player.invulnerable;
-    ctx.difficulty = difficulty;
+    ctx.difficulty = difficulty + this.aggression;
 
     if (driving) this.grace = Math.max(0, this.grace - dt);
     this.spawnTick(dt, distance, player, difficulty);
@@ -166,30 +170,32 @@ export class Traffic {
       if (this.truckTimer <= 0 && this.spawn('truck', distance)) {
         // Later stages hand out fewer trucks.
         const scale = stageAt(distance).supplyScale;
-        this.truckTimer = Phaser.Math.FloatBetween(TRAFFIC.supplyInterval[0], TRAFFIC.supplyInterval[1]) * scale;
+        this.truckTimer = Phaser.Math.FloatBetween(TRAFFIC.supplyInterval[0], TRAFFIC.supplyInterval[1]) * scale * this.supplyScale;
       }
     }
 
     if (run > TRAFFIC.enemyStart && this.grace <= 0) {
       this.enemyTimer -= dt;
-      const maxEnemies = 1 + Math.floor(difficulty * 2.5);
+      const heat = difficulty + this.aggression;
+      const maxEnemies = 1 + Math.floor(heat * 2.5);
       if (this.enemyTimer <= 0) {
         // Difficulty passes 1 in the endless stages, so keep the gaps above a floor.
-        const lo = Math.max(1, Phaser.Math.Linear(TRAFFIC.enemyInterval[0], TRAFFIC.enemyIntervalHard[0], difficulty));
-        const hi = Math.max(1.8, Phaser.Math.Linear(TRAFFIC.enemyInterval[1], TRAFFIC.enemyIntervalHard[1], difficulty));
+        const lo = Math.max(1, Phaser.Math.Linear(TRAFFIC.enemyInterval[0], TRAFFIC.enemyIntervalHard[0], heat));
+        const hi = Math.max(1.8, Phaser.Math.Linear(TRAFFIC.enemyInterval[1], TRAFFIC.enemyIntervalHard[1], heat));
         this.enemyTimer = Phaser.Math.FloatBetween(lo, hi);
         if (this.enemyCount < maxEnemies) this.spawn(this.pickEnemy(difficulty), distance);
       }
     }
   }
 
+  /** Which types can appear depends only on the stage, not on the difficulty level. */
   private pickEnemy(d: number): EnemyKind {
     const options: Array<[EnemyKind, number]> = [
       ['rammer', 3],
       // Stage 2 brings gunners, stage 3 threshers, stage 4 drones (two at once when it gets wild).
       ['gunner', d >= 0.14 ? 2 : 0],
       ['spiker', d >= 0.3 ? 1.6 : 0],
-      ['drone', d >= 0.46 && this.drones.length < (d >= 1.4 ? 2 : 1) ? 1.2 : 0],
+      ['drone', d >= 0.46 && this.drones.length < (d + this.aggression >= 1.4 ? 2 : 1) ? 1.2 : 0],
     ];
     const total = options.reduce((s, o) => s + o[1], 0);
     let roll = Math.random() * total;
@@ -202,7 +208,7 @@ export class Traffic {
 
   /** Spawn something now (also used by debug keys). Returns false if there was no room. */
   spawn(kind: SpawnKind, distance: number): boolean {
-    const difficulty = Road.difficultyAt(distance);
+    const difficulty = Road.difficultyAt(distance) + this.aggression;
     if (kind === 'drone') {
       const r = this.road.sample(Road.worldAt(150, distance), this.sample);
       this.drones.push(new Drone(this.scene, (r.outerLeft + r.outerRight) / 2, difficulty));
@@ -253,7 +259,7 @@ export class Traffic {
 
   /** Launch a drone from screen (x, y). */
   addDrone(x: number, distance: number): void {
-    this.drones.push(new Drone(this.scene, x, Road.difficultyAt(distance)));
+    this.drones.push(new Drone(this.scene, x, Road.difficultyAt(distance) + this.aggression));
   }
 
   // ------------------------------------------------------------------

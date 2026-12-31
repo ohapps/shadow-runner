@@ -103,8 +103,10 @@ export class Boss {
   private arenaLeft = 48;
   private arenaRight = 432;
 
-  constructor(scene: Phaser.Scene, x: number, env: BossEnv) {
+  /** `health` scales every weak point; `rate` speeds up the attack timers (not the warnings). */
+  constructor(scene: Phaser.Scene, x: number, env: BossEnv, health = 1, private rate = 1) {
     this.env = env;
+    for (const p of [...this.turrets, this.bay, this.core]) p.hp = p.maxHp = Math.round(p.maxHp * health);
     this.x = x;
     this.targetX = x;
     this.y = -HALF_H - 20;
@@ -126,7 +128,7 @@ export class Boss {
 
   /** 0..1 health across all three phases (for the HUD bar). */
   get health(): number {
-    const total = TURRET_HP * 2 + BAY_HP + CORE_HP;
+    const total = this.turrets.reduce((a, t) => a + t.maxHp, 0) + this.bay.maxHp + this.core.maxHp;
     const left = this.turrets.reduce((a, t) => a + t.hp, 0) + this.bay.hp + this.core.hp;
     return Math.max(0, left / total);
   }
@@ -218,10 +220,11 @@ export class Boss {
   // ---- attacks ---------------------------------------------------------
 
   private attack(dt: number, player: BossPlayer): void {
+    const fast = dt * this.rate;
     if (this.phase === 1) {
       this.turrets.forEach((tp, i) => {
         if (tp.hp <= 0) return;
-        this.turretTimers[i] -= dt;
+        this.turretTimers[i] -= fast;
         if (this.turretTimers[i] <= 0) {
           this.turretTimers[i] = 2.1;
           const [tx, ty] = this.world(tp);
@@ -231,20 +234,20 @@ export class Boss {
           }
         }
       });
-      this.dropTimer -= dt;
+      this.dropTimer -= fast;
       if (this.dropTimer <= 0) {
         this.dropTimer = 4.5;
         for (const off of [-40, 40]) this.env.dropBarrel(this.x + off + Phaser.Math.Between(-10, 10), this.y + HALF_H + 8);
       }
     } else if (this.phase === 2) {
-      this.dropTimer -= dt;
+      this.dropTimer -= fast;
       if (this.dropTimer <= 0) {
         this.dropTimer = 5;
         this.env.dropMine(this.x + Phaser.Math.Between(-50, 50), this.y + HALF_H + 8);
       }
     } else {
       // Phase 3: fans of shots from the core vents, mines, and rams.
-      this.fanTimer -= dt;
+      this.fanTimer -= fast;
       if (this.fanTimer <= 0 && this.charge === 'none') {
         this.fanTimer = 2.4;
         const [cx, cy] = this.world(this.core);
@@ -253,7 +256,7 @@ export class Boss {
           this.env.fire(cx, cy + 18, Math.cos(a) * 260, Math.sin(a) * 260, k !== 0);
         }
       }
-      this.dropTimer -= dt;
+      this.dropTimer -= fast;
       if (this.dropTimer <= 0) {
         this.dropTimer = 3.6;
         this.env.dropMine(this.x + Phaser.Math.Between(-55, 55), this.y + HALF_H + 8);
@@ -266,7 +269,7 @@ export class Boss {
     this.chargeTime += dt;
     switch (this.charge) {
       case 'none':
-        this.chargeTimer -= dt;
+        this.chargeTimer -= dt * this.rate;
         if (this.chargeTimer <= 0) {
           this.charge = 'warn';
           this.chargeTime = 0;

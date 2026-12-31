@@ -5,6 +5,7 @@ import { Road } from '../road/Road';
 import { loadScores, loadWins } from '../systems/HighScores';
 import { scoreRow, TABLE_HEADER } from './GameOverScene';
 import { type Checkpoint, loadCheckpoint } from '../systems/Progress';
+import { continuesLeft, difficultyOf } from '../systems/Difficulty';
 import { audio } from '../audio/Audio';
 import { Menu } from '../ui/Menu';
 
@@ -56,6 +57,7 @@ export class TitleScene extends Phaser.Scene {
       .setDepth(60);
 
     const checkpoint = loadCheckpoint();
+    const left = checkpoint ? continuesLeft(checkpoint) : 0;
 
     // Top five from the saved table.
     const scores = loadScores().slice(0, 5);
@@ -65,7 +67,7 @@ export class TitleScene extends Phaser.Scene {
       .setOrigin(0.5)
       .setDepth(60);
     this.add
-      .text(GAME_WIDTH / 2, 338, TABLE_HEADER, { fontFamily: FONT, fontSize: '11px', color: COLORS.uiDim })
+      .text(GAME_WIDTH / 2, 338, TABLE_HEADER, { fontFamily: FONT, fontSize: '13px', color: COLORS.uiDim })
       .setOrigin(0.5)
       .setDepth(60);
     scores.forEach((e, i) => {
@@ -88,11 +90,12 @@ export class TitleScene extends Phaser.Scene {
           ? [
               {
                 label: () => `CONTINUE  STAGE ${checkpoint.stage + 1}`,
-                select: () => this.startGame({ ...checkpoint, continues: checkpoint.continues + 1 }),
+                disabled: () => left <= 0,
+                select: () => this.continueRun({ ...checkpoint, continues: checkpoint.continues + 1 }),
               },
             ]
           : []),
-        { label: () => (checkpoint ? 'NEW GAME' : 'START MISSION'), select: () => this.startGame() },
+        { label: () => (checkpoint ? 'NEW GAME' : 'START MISSION'), select: () => this.scene.launch('Difficulty') },
         { label: () => 'HOW TO PLAY', select: () => this.scene.launch('HowToPlay', { from: 'Title' }) },
         { label: () => 'CONTROLS', select: () => this.scene.launch('Controls', { from: 'Title' }) },
         { label: () => 'SETTINGS', select: () => this.scene.launch('Settings', { from: 'Title' }) },
@@ -102,7 +105,7 @@ export class TitleScene extends Phaser.Scene {
     );
     if (checkpoint) {
       this.add
-        .text(GAME_WIDTH / 2, 474 + 16, `SCORE ${checkpoint.score.toLocaleString('en-US')}`, {
+        .text(GAME_WIDTH / 2, 474 + 16, `${difficultyOf(checkpoint.difficulty).name}   SCORE ${checkpoint.score.toLocaleString('en-US')}   ${left === Infinity ? '' : left > 0 ? `CONTINUES LEFT ${left}` : 'NO CONTINUES LEFT'}`.trim(), {
           fontFamily: FONT,
           fontSize: '11px',
           color: COLORS.uiDim,
@@ -165,9 +168,8 @@ export class TitleScene extends Phaser.Scene {
     if (this.time.now > this.readyAt) this.menu.update(s);
   }
 
-  /** New run, or continue from a checkpoint. */
-  private startGame(from?: Checkpoint): void {
+  private continueRun(checkpoint: Checkpoint): void {
     if (!this.scene.isActive()) return;
-    this.scene.start('Game', from ? { checkpoint: from } : {});
+    this.scene.start('Game', { checkpoint });
   }
 }

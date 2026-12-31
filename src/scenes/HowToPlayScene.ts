@@ -118,19 +118,23 @@ export class HowToPlayScene extends Phaser.Scene {
           },
           {
             title: 'STAGES AND CHECKPOINTS',
-            body: 'Each stage lasts about 1.5 minutes and ends at a checkered CHECKPOINT. Crossing it pays bonuses (no cars lost, no civilians hit, fast time), repairs half your armor and saves your progress.',
+            body: 'Each stage lasts about 1.5 minutes and ends at a checkered CHECKPOINT. Crossing it pays bonuses (no cars lost, no civilians hit, fast time), repairs some armor and saves your progress.',
           },
           {
             title: 'ARMOR AND CARS',
-            body: 'Hits wear down the ARMOR meter at the top. At zero the car is lost, along with its specials. Smoke means damage, flames mean almost gone. You start with 3 reserve cars and earn another every 20,000 points.',
+            body: 'Hits wear down the ARMOR meter at the top. At zero the car is lost, along with its specials. Smoke means damage, flames mean almost gone. Spare cars are shown under the meter, and you earn more by scoring.',
           },
           {
             title: 'CONTINUE',
-            body: 'Lose your last car and you can CONTINUE from the last checkpoint, keeping the score, cash and upgrades you had there, with 3 fresh cars.',
+            body: 'Lose your last car and you can CONTINUE from the last checkpoint, keeping the score, cash and upgrades you had there. Easy has no limit, Normal allows 3 and Hard just 1.',
+          },
+          {
+            title: 'DIFFICULTY',
+            body: 'Harder levels bring more enemies, heavier damage, fewer supplies and a tougher boss, but score more: x1.5 on Normal, x2 on Hard.',
           },
           {
             title: 'SCORE AND CASH',
-            body: 'Distance, speed, takedowns and stage bonuses score points. 10% of every point is also CASH to spend in the garage. Hitting a civilian costs 500 points.',
+            body: 'Distance, speed, takedowns and stage bonuses score points. They also earn CASH to spend in the garage. Hitting a civilian costs 500 points.',
           },
           {
             title: 'THE FINAL STAGE',

@@ -1,3 +1,5 @@
+import type { DifficultyId } from './Difficulty';
+
 /** Top-10 table kept in localStorage. Never throws (private mode, quota). */
 
 export interface ScoreEntry {
@@ -14,6 +16,8 @@ export interface ScoreEntry {
   runId?: string;
   /** The run beat the final boss (shown as a star). */
   won?: boolean;
+  /** Missing on entries from before difficulty levels (now Easy). */
+  difficulty?: DifficultyId;
 }
 
 const KEY = 'shadow-runner.highscores.v1';
